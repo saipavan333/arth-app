@@ -620,6 +620,10 @@ function normalize(s) {
       stays: AO(pp.stays),
       flights: AO(pp.flights),
     } : null,
+    // 0.17+: absent in older uploads, so null means "this upload predates it"
+    vouchers: Array.isArray(s.vouchers) ? AO(s.vouchers) : null,
+    advisor: s.advisor && typeof s.advisor === 'object' ? s.advisor : null,
+    perks: s.perks && typeof s.perks === 'object' ? s.perks : null,
   };
 }
 
@@ -704,7 +708,7 @@ const TABS = [
   { id: 'offers', label: 'Offers', icon: 'tag' },
   { id: 'more', label: 'More', icon: 'more' },
 ];
-const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', offers: 'Offers', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings' };
+const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', offers: 'Offers', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', vouchers: 'Vouchers', advisor: 'Card advisor', perks: 'Perks' };
 
 function go(tab) {
   if (S.tab === tab && !S.sub) { window.scrollTo({ top: 0, behavior: mqReduce.matches ? 'auto' : 'smooth' }); return; }
@@ -833,6 +837,9 @@ function viewNodes() {
     case 'due': return viewDue(s);
     case 'leaks': return viewLeaks(s);
     case 'statements': return viewStatements(s);
+    case 'vouchers': return viewVouchers(s);
+    case 'advisor': return viewAdvisor(s);
+    case 'perks': return viewPerks(s);
     case 'settings': return viewSettings(s);
     default: return viewHome(s);
   }
@@ -859,6 +866,13 @@ function viewHome(s) {
   if (goal) {
     out.push(sec('Your goal'));
     out.push(tappable(goalCard(goal, true), () => go('points'), 'Open the points planner'));
+  }
+
+  const soonPerks = s.perks ? perksSoon(s.perks) : [];
+  if (soonPerks.length) {
+    out.push(sec('Use it before it lapses', soonPerks.length));
+    out.push(tappable(h('div', { class: 'card list' }, soonPerks.slice(0, 3).map(p => perkItem(p, true)),
+      moreLink(soonPerks.length > 3 ? 'All ' + soonPerks.length + ' perks to use' : 'All your perks')), () => openSub('perks'), 'Open perks'));
   }
 
   const tip = topTip(s);
@@ -1144,6 +1158,151 @@ function viewOffers(s) {
   return out;
 }
 
+/* ---------------------------------------------------------------- Perks (0.17+) */
+
+const PERK_STATUS = {
+  available: ['✅ Available', 'green'],
+  locked: ['🔒 Locked', 'grey'],
+  'used-up': ['☑️ Used', 'grey'],
+  'not-tracked': ['Not tracked', 'grey'],
+};
+function perksSoon(pk) {
+  const out = [];
+  for (const c of A(pk.cards)) {
+    if (c.family) continue;
+    for (const p of A(c.perks)) if (p.status === 'available' && (N(p.left) ?? 1) > 0 && N(p.days) != null && p.days <= 21) out.push({ ...p, card: c.name });
+  }
+  return out.sort((a, b) => a.days - b.days);
+}
+function perksSummary(pk) {
+  let avail = 0, locked = 0;
+  for (const c of A(pk.cards)) for (const p of A(c.perks)) { if (p.status === 'available') avail++; else if (p.status === 'locked') locked++; }
+  return [avail ? plural(avail, 'perk') + ' ready' : null, locked ? locked + ' locked' : null].filter(Boolean).join(' · ') || 'Lounges, vouchers, waivers';
+}
+function perkItem(p, withCard) {
+  const st = PERK_STATUS[p.status] || [Str(p.status), 'grey'];
+  const soon = p.status === 'available' && N(p.days) != null && p.days <= 21;
+  return h('div', { class: 'item' },
+    h('div', { class: 'head' }, chip(soon ? '⏳ ' + (p.days === 0 ? 'last day' : plural(p.days, 'day') + ' left') : st[0], soon ? 'amber' : st[1]),
+      N(p.left) != null && p.status === 'available' ? chip(p.left + ' left', 'grey') : null),
+    h('div', { class: 't' }, Str(p.label)),
+    withCard ? h('div', { class: 's' }, Str(p.card)) : null,
+    N(p.gatePct) != null ? h('div', { class: 'meter' }, bar(p.gatePct / 100, p.gatePct >= 100 ? 'green' : p.gatePct >= 75 ? 'amber' : 'grey')) : null,
+    N(p.gatePct) != null ? h('div', { class: 's' }, p.gateSpentPaise != null && p.gateNeedPaise != null ? money(p.gateSpentPaise) + ' of ' + money(p.gateNeedPaise) + ' spent' : p.gatePct + '% of the spend needed') : null,
+    p.nextNeedPaise != null && p.nextBy ? h('div', { class: 's' }, money(p.nextNeedPaise) + ' more by ' + fmtDate(p.nextBy) + ' unlocks it') : null,
+    p.note ? h('div', { class: 's' }, Str(p.note)) : null);
+}
+function viewPerks(s) {
+  const pk = s.perks;
+  if (!pk) return [emptyCard('🎁', 'No perks in this upload', 'Arth on your PC adds them from 0.17.')];
+  const out = [];
+  const soon = perksSoon(pk);
+  out.push(sec('Use it before it lapses', soon.length || null));
+  out.push(soon.length ? h('div', { class: 'card list' }, soon.map(p => perkItem(p, true))) : emptyCard('🌿', 'Nothing about to lapse', 'Arth reminds you on Telegram when a perk is three weeks from expiring.'));
+  for (const c of A(pk.cards)) {
+    const rows = A(c.perks);
+    if (!rows.length) continue;
+    out.push(sec(Str(c.name) + (c.family ? ' 👪' : ''), rows.length));
+    out.push(h('div', { class: 'card list' }, rows.map(p => perkItem(p, false))));
+  }
+  out.push(h('p', { class: 'note' }, 'Used a lounge or a Boarding Edge benefit? Tell the bot: /used lounge regalia'));
+  return out;
+}
+
+/* ---------------------------------------------------------------- Card advisor (0.17+) */
+
+const ADV = {
+  keep: ['✓ Keep', 'green', 0],
+  'keep-ask-waiver': ['Ask for a fee waiver', 'amber', 2],
+  close: ['Close', 'red', 1],
+  downgrade: ['Downgrade', 'violet', 3],
+  switch: ['Switch', 'violet', 3],
+  upgrade: ['Upgrade', 'violet', 3],
+  'activate-or-close': ['Activate or close', 'amber', 4],
+};
+const advLabel = a => (ADV[a] || [Str(a), 'grey'])[0];
+function advisorAttention(adv) { return A(adv.cards).filter(c => c.action !== 'keep').length + A(adv.apply).length; }
+function advisorSummary(adv) {
+  const c = adv.counts || {};
+  const parts = Object.keys(ADV).filter(k => N(c[k])).map(k => advLabel(k).replace('✓ ', '') + ' ' + c[k]);
+  if (N(c.apply)) parts.push('Apply ' + c.apply);
+  return parts.join(' · ') || 'Every card earns its place';
+}
+function advisorTile(s) {
+  if (!s.advisor) return null;
+  const n = advisorAttention(s.advisor);
+  return tappable(h('div', { class: 'card list' },
+    h('div', { class: 'item' },
+      h('div', { class: 'head' }, chip('🧭 Card advisor', 'violet'), n ? chip(n + ' to act on', 'amber') : chip('All good', 'green')),
+      h('div', { class: 't' }, n ? 'Your wallet has ' + plural(n, 'move') + ' worth making' : 'Every card earns its place'),
+      h('div', { class: 's' }, advisorSummary(s.advisor))),
+    moreLink('Keep, close, upgrade or apply')), () => openSub('advisor'), 'Open the card advisor');
+}
+const confChip = c => c === 'high' ? null : chip(c === 'low' ? 'low confidence' : 'medium confidence', c === 'low' ? 'amber' : 'grey');
+function viewAdvisor(s) {
+  const adv = s.advisor;
+  if (!adv) return [emptyCard('🧭', 'No advice in this upload', 'Arth on your PC adds it from 0.17.')];
+  const rank = c => (ADV[c.action] || ['', '', 9])[2];
+  const cards = [...A(adv.cards)].sort((a, b) => (a.action === 'keep') - (b.action === 'keep') || rank(a) - rank(b));
+  const out = [h('div', { class: 'banner grey' }, h('span', { class: 'em', 'aria-hidden': 'true' }, 'ℹ️'),
+    h('div', null, h('b', null, 'From your real spend, not a ranking.'), ' Applying is a hard credit enquiry; closing a card lowers your total limit and can shorten credit history.'))];
+  out.push(sec('Your cards', cards.length || null));
+  out.push(cards.length ? h('div', { class: 'card list' }, cards.map(c => h('div', { class: 'item' },
+    h('div', { class: 'head' }, chip(advLabel(c.action), (ADV[c.action] || [0, 'grey'])[1]), confChip(c.confidence)),
+    h('div', { class: 't' }, Str(c.card)),
+    h('div', { class: 's' }, Str(c.headline)),
+    !s.privacy && (c.valuePaise != null || c.feePaise != null)
+      ? h('div', { class: 'foot' }, c.valuePaise != null ? chip('earns ' + money(c.valuePaise) + '/yr', 'grey') : null, c.feePaise != null ? chip(c.feePaise ? 'fee ' + money(c.feePaise) : 'no fee', 'grey') : null)
+      : null)))
+    : emptyCard('💳', 'No cards to judge yet', 'Import a few statements first.'));
+  const apply = A(adv.apply);
+  out.push(sec('Worth applying for', apply.length || null));
+  out.push(apply.length ? h('div', { class: 'card list' }, apply.map(x => h('div', { class: 'item' },
+    h('div', { class: 't' }, Str(x.name)),
+    h('div', { class: 's' }, Str(x.issuer) + (!s.privacy && x.netValuePaise != null ? ' · about ' + money(x.netValuePaise) + ' a year net' : '') + (!s.privacy && x.feePaise ? ' · fee ' + money(x.feePaise) : '')))))
+    : emptyCard('✋', 'Nothing worth applying for', 'No card in the catalogue beats your wallet by enough on your spend.'));
+  return out;
+}
+
+/* ---------------------------------------------------------------- Vouchers (0.17+) */
+
+function voucherSummary(s) {
+  const rows = A(s.vouchers);
+  const wins = rows.filter(r => r.how === 'voucher').length;
+  const deals = liveOffers(s).filter(o => o.kind === 'voucher').length;
+  return [wins ? plural(wins, 'brand') + ' cheaper by voucher' : 'Best way to pay each brand', deals ? plural(deals, 'deal') + ' this week' : null].filter(Boolean).join(' · ');
+}
+const BRAND_LABEL = { bigbasket: 'BigBasket', makemytrip: 'MakeMyTrip', 'amazon pay': 'Amazon Pay' };
+function brandName(b) { const k = Str(b); return BRAND_LABEL[k] || k.replace(/\b\w/g, c => c.toUpperCase()); }
+function pctText(x) { const n = N(x); return n == null ? '—' : (Number.isInteger(n) ? n : n.toFixed(1)) + '%'; }
+function voucherItem(r) {
+  const best = r.how === 'voucher'
+    ? h('div', { class: 's' }, '🎟️ Voucher on ', h('b', null, Str(r.portal) || 'a portal'), ' with ', h('b', null, Str(r.card)))
+    : r.how === 'direct'
+      ? h('div', { class: 's' }, 'Pay direct with ', h('b', null, Str(r.card)))
+      : h('div', { class: 's' }, 'None of your cards pays on it');
+  return h('div', { class: 'item' },
+    h('div', { class: 'head' }, h('div', { class: 't' }, brandName(r.brand)), r.pct != null ? chip(pctText(r.pct), r.how === 'voucher' ? 'green' : 'grey') : null),
+    best,
+    r.how === 'voucher' && r.directPct != null ? h('div', { class: 's' }, 'Paying directly: ' + pctText(r.directPct) + ' · the voucher adds ' + pctText(r.gainPct)) : null,
+    A(r.unpriced).map(u => h('div', { class: 's' }, '⭐ ' + Str(u.card) + ' on ' + Str(u.portal) + ': worth it only if a point is worth ' + (u.breakEvenPaise != null ? money(u.breakEvenPaise) : 'more') + '+')),
+    N(r.unclear) ? h('div', { class: 's' }, '❔ ' + plural(N(r.unclear), 'more route') + ' with terms not confirmed') : null);
+}
+function viewVouchers(s) {
+  const rows = A(s.vouchers);
+  const out = [h('div', { class: 'banner blue' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🎟️'),
+    h('div', null, h('b', null, 'Where to buy, how to pay.'), ' Routes from the banks’ own pages, rated on a ₹10,000 purchase after fees. Caps change: check the portal before a big buy.'))];
+  const amazon = rows.find(r => r.brand === 'amazon');
+  if (amazon) { out.push(sec('Amazon')); out.push(h('div', { class: 'card list' }, voucherItem(amazon))); }
+  const rest = rows.filter(r => r.brand !== 'amazon');
+  out.push(sec('Every brand', rest.length || null));
+  out.push(rest.length ? h('div', { class: 'card list' }, rest.map(voucherItem)) : emptyCard('🎟️', 'No brands yet', 'Arth fills this in on the next upload.'));
+  const deals = liveOffers(s).filter(o => o.kind === 'voucher');
+  out.push(sec('Voucher deals this week', deals.length || null));
+  out.push(deals.length ? h('div', { class: 'card list' }, deals.map(o => offerItem(o, false))) : emptyCard('🔎', 'No voucher deals found yet', 'Arth’s watcher checks the feeds every 3 hours.'));
+  return out;
+}
+
 /* ---------------------------------------------------------------- Leaks */
 
 function viewLeaks(s) {
@@ -1233,6 +1392,9 @@ function viewMore(s) {
     ['due', '📅', 'Due', pending.length ? plural(pending.length, 'bill') + ' pending' + (owed && !s.privacy ? ' · ' + money(owed) : '') : 'Nothing pending', urgent ? chip(urgent + ' urgent', 'red') : null],
     ['leaks', '💧', 'Money leaks', (lk.annualRecoverablePaise ?? 0) > 0 ? money(lk.annualRecoverablePaise) + ' a year to recover' : lk.upi.length || lk.bills.length ? [lk.upi.length ? plural(lk.upi.length, 'place') : null, lk.bills.length ? plural(lk.bills.length, 'bill') : null].filter(Boolean).join(' · ') : 'Nothing leaking', null],
     ['statements', '📄', 'Statements', s.statements.length ? plural(s.statements.length, 'statement') + ' read' : 'None read yet', null],
+    ...(s.perks ? [['perks', '🎁', 'Perks', perksSummary(s.perks), perksSoon(s.perks).length ? chip(perksSoon(s.perks).length + ' to use soon', 'amber') : null]] : []),
+    ...(s.advisor ? [['advisor', '🧭', 'Card advisor', advisorSummary(s.advisor), advisorAttention(s.advisor) ? chip(advisorAttention(s.advisor) + ' to act on', 'amber') : null]] : []),
+    ...(Array.isArray(s.vouchers) ? [['vouchers', '🎟️', 'Vouchers', voucherSummary(s), null]] : []),
     ['settings', '⚙️', 'Settings', 'Pairing, privacy, version', null],
   ];
   return [h('div', { class: 'card list menu' }, items.map(([id, em, t, sub, extra]) => tappable(h('div', { class: 'row' },
@@ -1253,8 +1415,9 @@ function viewCards(s) {
     out.push(s.bestCard.length ? bestCardList(s) : emptyCard('💳', 'No card advice yet', 'Once Arth knows where you spend, it ranks your cards here.'));
     return out;
   }
-  if (!s.playbook.length) return [emptyCard('💳', 'No playbook yet', 'Once Arth sees where you spend, it tells you which card to use and when to switch.')];
+  if (!s.playbook.length) return [advisorTile(s), emptyCard('💳', 'No playbook yet', 'Once Arth sees where you spend, it tells you which card to use and when to switch.')].filter(Boolean);
   return [
+    advisorTile(s),
     calculator(s.playbook),
     sec('Which card, and when', s.playbook.length),
     ...s.playbook.map(r => playCard(r, s.privacy)),
