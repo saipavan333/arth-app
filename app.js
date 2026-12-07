@@ -10,7 +10,7 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
@@ -626,6 +626,7 @@ function normalize(s) {
     deals: s.deals && typeof s.deals === 'object' ? { readAt: s.deals.readAt || null, yearlyPaise: N(s.deals.yearlyPaise), rows: AO(s.deals.rows), sick: A(s.deals.sick).map(Str) } : null,
     moves: Array.isArray(s.moves) ? AO(s.moves) : null,
     inbox: Array.isArray(s.inbox) ? AO(s.inbox) : null,
+    month: s.month && typeof s.month === 'object' ? { month: Str(s.month.month), targets: AO(s.month.targets) } : null,
     advisor: s.advisor && typeof s.advisor === 'object' ? s.advisor : null,
     perks: s.perks && typeof s.perks === 'object' ? s.perks : null,
   };
@@ -715,7 +716,7 @@ const TABS = [
   { id: 'deals', label: 'Deals', icon: 'tag' },
   { id: 'more', label: 'More', icon: 'more' },
 ];
-const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', deals: 'Deals', inbox: 'Alerts', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', advisor: 'Card advisor', perks: 'Perks' };
+const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', deals: 'Deals', inbox: 'Alerts', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', month: 'My month', advisor: 'Card advisor', perks: 'Perks' };
 
 function go(tab) {
   if (S.tab === tab && !S.sub) { window.scrollTo({ top: 0, behavior: mqReduce.matches ? 'auto' : 'smooth' }); return; }
@@ -852,6 +853,7 @@ function viewNodes() {
     case 'due': return viewDue(s);
     case 'leaks': return viewLeaks(s);
     case 'statements': return viewStatements(s);
+    case 'month': return viewMonth(s);
     case 'advisor': return viewAdvisor(s);
     case 'perks': return viewPerks(s);
     case 'settings': return viewSettings(s);
@@ -1294,6 +1296,17 @@ function viewAdvisor(s) {
   return out;
 }
 
+/* ---------------------------------------------------------------- My month (0.19+) */
+const AREA = { money: 'Money', habit: 'Habit', trip: 'Trip' };
+function viewMonth(s) {
+  if (!s.month) return [emptyCard('🗓️', 'No plan in this upload', 'Arth on your PC adds it from 0.19.')];
+  return [sec(s.month.month), ...s.month.targets.map(t => h('div', { class: 'card plan' },
+    h('div', { class: 'head' }, chip(Str(t.emoji) + ' ' + (AREA[t.area] || ''), 'violet')),
+    h('div', { class: 't' }, Str(t.what)),
+    h('p', { class: 'est' }, Str(t.why)),
+    A(t.steps).length ? h('ol', null, A(t.steps).map(x => h('li', null, Str(x)))) : null))];
+}
+
 /* ---------------------------------------------------------------- shared: a row that opens */
 
 /** A tap opens the rest. The answer stays in the summary, the details wait inside. */
@@ -1320,7 +1333,7 @@ function viewDeals(s) {
 
 const rupees = inr => '₹' + INR0.format(inr);
 const edgeOf = r => { const l = A(r.lanes)[0]; return l ? (N(l.pct) ?? 0) - (r.direct ? N(r.direct.pct) ?? 0 : 0) : 0; };
-const payWith = l => (l.card ? Str(l.card) : 'any UPI app');
+const payWith = l => (l.card ? Str(l.card) : l.via === 'card' ? 'any card' : 'any UPI app');
 
 function dealsHeadline(s) {
   const d = s.deals;
@@ -1340,42 +1353,63 @@ function planBuy(row, paise) {
   const lanes = Array.isArray(row.lanes) ? row.lanes : [], cards = Array.isArray(row.cards) ? row.cards : [];
   const capOf = c => (c.capInr == null ? Infinity : c.capInr * 100);
   const best = cards.map(c => ({ c, back: Math.min(paise, capOf(c)) * c.pct / 100 })).sort((x, y) => y.back - x.back)[0] || null;
-  const pieces = [...cards.map(c => ({ v: c.pct, c })), ...lanes.map(l => ({ v: l.pct - 1, l }))]
-    .sort((x, y) => y.v - x.v || (x.l ? 1 : 0) - (y.l ? 1 : 0));
-  const steps = [], left = new Map(), used = new Set();
+  const spare = cards.find(c => c.capInr == null) || (best && best.c) || null;
+  const pieces = [...cards.map(c => ({ c })), ...lanes.map(l => ({ l }))];
   const small = Math.min(20000, paise);
-  let rest = paise;
-  const direct = (c, face) => {
-    const same = steps.find(x => !x.lane && x.card === (c ? c.card : null));
-    const total = (same ? same.face : 0) + face;
-    const back = c ? Math.min(total, capOf(c)) * c.pct / 100 : 0;
-    if (same) Object.assign(same, { face: total, pay: total, back });
-    else steps.push({ lane: null, card: c ? c.card : null, face: total, pay: total, back });
-  };
-  for (const { c, l } of pieces) {
-    if (rest <= 0 || steps.length === 3) break;
-    if (c) {
-      const face = Math.min(rest, capOf(c));
-      if (face < small) continue;
-      direct(c, face);
-      rest -= face;
-      continue;
+  // Pay with these pieces in this order, the rest on the spare card. null = a piece too small, or too many steps.
+  const fill = order => {
+    const steps = [], left = new Map(), used = new Set();
+    let rest = paise;
+    const direct = (c, face) => {
+      const same = steps.find(x => !x.lane && x.card === (c ? c.card : null));
+      const total = (same ? same.face : 0) + face;
+      const back = c ? Math.min(total, capOf(c)) * c.pct / 100 : 0;
+      if (same) Object.assign(same, { face: total, pay: total, back });
+      else steps.push({ lane: null, card: c ? c.card : null, face: total, pay: total, back });
+    };
+    for (const { c, l } of order) {
+      if (c) {
+        const face = Math.min(rest, capOf(c));
+        if (face < small) return null;
+        direct(c, face);
+        rest -= face;
+        continue;
+      }
+      if (l.pot && used.has(l.pot)) return null;
+      const limit = left.has(l.url) ? left.get(l.url) : l.limitInr == null ? Infinity : l.limitInr;
+      const face = Math.floor(Math.min(rest / 100, limit, l.capInr == null ? Infinity : l.capInr) / l.minInr) * l.minInr;
+      if (!(face > 0) || face * 100 < small) return null;
+      const pay = Math.round(face * (100 - l.offPct + l.feePct));
+      steps.push({ lane: l, card: l.card, face: face * 100, pay, back: Math.round(pay * l.backPct / 100) });
+      if (l.limitInr != null) left.set(l.url, limit - face);
+      if (l.pot) used.add(l.pot);
+      rest -= face * 100;
     }
-    if (l.pot && used.has(l.pot)) continue;
-    const limit = left.has(l.url) ? left.get(l.url) : l.limitInr == null ? Infinity : l.limitInr;
-    const face = Math.floor(Math.min(rest / 100, limit, l.capInr == null ? Infinity : l.capInr) / l.minInr) * l.minInr;
-    if (!(face > 0) || face * 100 < small) continue;
-    const pay = Math.round(face * (100 - l.offPct + l.feePct));
-    steps.push({ lane: l, card: l.card, face: face * 100, pay, back: Math.round(pay * l.backPct / 100) });
-    if (l.limitInr != null) left.set(l.url, limit - face);
-    if (l.pot) used.add(l.pot);
-    rest -= face * 100;
-  }
-  if (rest > 0) direct(cards.find(c => c.capInr == null) || (best && best.c), rest);
-  const saved = Math.round(steps.reduce((n, x) => n + x.face - x.pay + x.back, 0));
+    if (rest > 0) direct(spare, rest);
+    return steps.length <= 3 ? steps : null;
+  };
+  const savedBy = steps => Math.round(steps.reduce((n, x) => n + x.face - x.pay + x.back, 0));
+  // Money locked in a voucher costs 1%, every extra step ₹20.
+  const score = steps => savedBy(steps) - steps.reduce((n, x) => n + (x.lane ? x.face / 100 : 0), 0) - 2000 * (steps.length - 1);
+  let top = null, one = null;
+  const go = order => {
+    if (order.length) {
+      const steps = fill(order);
+      if (!steps) return;
+      const v = score(steps);
+      if (!top || v > top.v + 0.5) top = { steps, v };
+      if (steps.length === 1 && (!one || v > one.v + 0.5)) one = { steps, v };
+      if (order.length === 3) return;
+    }
+    for (const p of pieces) if (!order.includes(p)) go([...order, p]);
+  };
+  go([]);
   const alone = best ? Math.round(best.back) : 0;
-  if (saved - alone < Math.min(1000, paise / 100)) return { steps: [{ lane: null, card: best ? best.c.card : null, face: paise, pay: paise, back: alone }], saved: alone, gain: 0 };
-  return { steps, saved, gain: saved - alone };
+  const direct = [{ lane: null, card: best ? best.c.card : null, face: paise, pay: paise, back: alone }];
+  const saved = top ? savedBy(top.steps) : 0;
+  if (!top || saved - alone < Math.min(1000, paise / 100)) return { steps: direct, saved: alone, gain: 0, simple: null };
+  const easy = one && savedBy(one.steps) > alone ? one.steps : direct;
+  return { steps: top.steps, saved, gain: saved - alone, simple: top.steps.length > 1 ? { step: easy[0], saved: savedBy(easy) } : null };
 }
 /* plan:end */
 
@@ -1385,11 +1419,14 @@ function buyResult(row, paise) {
   const p = planBuy(row, paise);
   const out = p.steps.map((x, i) => h('div', { class: 'res best' },
     h('div', null,
-      h('div', { class: 't' }, (p.steps.length > 1 ? (i + 1) + '. ' : '') + (x.lane ? 'Buy a ' + money(x.face) + ' voucher' : 'Pay ' + money(x.face) + ' directly')),
-      h('div', { class: 's' }, x.lane ? 'at ' + Str(x.lane.where) + ', with ' + payWith(x.lane) : x.card ? 'with ' + Str(x.card) : 'with any card')),
+      h('div', { class: 't' }, (p.steps.length > 1 ? (i + 1) + '. ' : '') + (x.lane ? 'Buy a ' + money(x.face) + ' ' + (x.lane.chain ? Str(x.lane.chain) + ' ' : '') + 'voucher' : 'Pay ' + money(x.face) + ' directly')),
+      h('div', { class: 's' }, x.lane ? 'at ' + Str(x.lane.where) + ', with ' + payWith(x.lane) + (N(x.lane.backPct) ? ' · ' + Str(x.lane.gives) : '') : x.card ? 'with ' + Str(x.card) : 'with any card')),
     h('div', { class: 'v num' }, '−' + money(Math.round(x.face - x.pay + x.back)))));
   out.push(h('div', { class: 'res-total num' }, h('span', null, 'You save'), h('b', null, money(p.saved))));
   out.push(h('p', { class: 'est num' }, p.gain > 0 ? money(p.gain) + ' more than paying with your best card alone.' : 'No voucher beats your card here today.'));
+  if (p.simple) out.push(h('p', { class: 'est num' }, 'Simpler: ' + (p.simple.step.lane ? 'one voucher from ' + Str(p.simple.step.lane.where) : 'pay all of it' + (p.simple.step.card ? ' with ' + Str(p.simple.step.card) : '')) + ', saves ' + money(p.simple.saved) + '.'));
+  const maybe = [...new Set(p.steps.flatMap(x => (x.lane ? A(x.lane.maybe).map(Str) : [])))];
+  if (maybe.length) out.push(h('p', { class: 'est' }, 'May also earn, not counted: ' + maybe.join('; ') + '.'));
   const first = p.steps.find(x => x.lane);
   if (first && safeUrl(first.lane.url)) out.push(h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(first.lane.url) }, 'Open ' + Str(first.lane.where), icon('ext')));
   return out;
@@ -1428,7 +1465,7 @@ function dealRow(r, privacy) {
       !privacy && N(r.gainPaise) ? h('div', { class: 'when num' }, money(r.gainPaise) + ' a month') : null),
   ], [
     A(r.lanes).slice(0, 3).map((x, i) => h('div', { class: 'lane' + (i ? '' : ' top') },
-      h('div', null, h('div', { class: 't' }, Str(x.where)), h('div', { class: 's' }, payWith(x) + ' · ' + Str(x.gives) + limit(x))),
+      h('div', null, h('div', { class: 't' }, Str(x.where)), h('div', { class: 's' }, (x.chain ? 'as ' + Str(x.chain) + ' · ' : '') + payWith(x) + ' · ' + Str(x.gives) + limit(x))),
       h('div', { class: 'num' }, pct(x.pct)))),
     r.direct ? h('div', { class: 'lane dim' }, h('div', null, h('div', { class: 't' }, 'Pay directly'), h('div', { class: 's' }, Str(r.direct.card))), h('div', { class: 'num' }, pct(r.direct.pct))) : null,
     safeUrl(l.url) ? h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(l.url) }, 'Open ' + Str(l.where), icon('ext')) : null,
@@ -1609,6 +1646,7 @@ function viewMore(s) {
     ['due', '📅', 'Due', pending.length ? plural(pending.length, 'bill') + ' pending' + (owed && !s.privacy ? ' · ' + money(owed) : '') : 'Nothing pending', urgent ? chip(urgent + ' urgent', 'red') : null],
     ['leaks', '💧', 'Money leaks', (lk.annualRecoverablePaise ?? 0) > 0 ? money(lk.annualRecoverablePaise) + ' a year to recover' : lk.upi.length || lk.bills.length ? [lk.upi.length ? plural(lk.upi.length, 'place') : null, lk.bills.length ? plural(lk.bills.length, 'bill') : null].filter(Boolean).join(' · ') : 'Nothing leaking', null],
     ['statements', '📄', 'Statements', s.statements.length ? plural(s.statements.length, 'statement') + ' read' : 'None read yet', null],
+    ...(s.month ? [['month', '🗓️', 'My month', 'Money, one habit, one trip', null]] : []),
     ...(s.perks ? [['perks', '🎁', 'Perks', perksSummary(s.perks), perksSoon(s.perks).length ? chip(perksSoon(s.perks).length + ' to use soon', 'amber') : null]] : []),
     ...(s.advisor ? [['advisor', '🧭', 'Card advisor', advisorSummary(s.advisor), advisorAttention(s.advisor) ? chip(advisorAttention(s.advisor) + ' to act on', 'amber') : null]] : []),
     ...(s.inbox ? [['inbox', '🔔', 'Alerts', s.inbox.length ? plural(s.inbox.length, 'alert') + ' from Arth' : 'Nothing yet', unseenAlerts(s.inbox) ? chip(unseenAlerts(s.inbox) + ' new', 'blue') : null]] : []),
@@ -1878,6 +1916,16 @@ function moveRow(m) {
       h('div', { class: 'nums num' }, h('b', null, NUM.format(N(m.points) ?? 0)), ' points' + (N(m.worthPaise) ? ' · worth ' + money(m.worthPaise) : '') + (N(m.earnedSince) ? ' · +' + NUM.format(m.earnedSince) + ' since' : '')),
       safeUrl(m.url) ? srcLink(m.url, 'Open') : null));
 }
+/* Several balances together: one card per plan, however many moves share it. */
+function planCards(s) {
+  const seen = new Map();
+  s.moves.forEach(m => { if (m.plan && typeof m.plan === 'object') seen.set(Str(m.plan.what) + A(m.plan.steps).length, m.plan); });
+  return [...seen.values()].map(p => h('div', { class: 'card plan' },
+    h('div', { class: 't' }, Str(p.what)),
+    h('ol', null, A(p.steps).map(x => h('li', null, Str(x)))),
+    p.gain ? h('p', { class: 'est' }, '💰 ' + Str(p.gain)) : null,
+    A(p.maybe).map(x => h('p', { class: 'est' }, 'May also help: ' + Str(x)))));
+}
 function movesView(s) {
   const worth = s.moves.reduce((a, m) => a + (N(m.worthPaise) ?? 0), 0);
   const act = s.moves.filter(m => ACT_NOW.includes(m.kind));
@@ -1890,6 +1938,8 @@ function movesView(s) {
     h('div', { class: 'subl' }, (showWorth ? todo + ' · ' : '') + plural(s.moves.length, 'balance')))];
   const old = s.moves.filter(m => m.stale).sort((a, b) => Str(a.asOf).localeCompare(Str(b.asOf)))[0];
   if (old) out.push(h('div', { class: 'banner amber gap' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🕰️'), h('div', null, h('b', null, 'Balances are from ' + fmtDate(old.asOf) + '.'), ' To update one, send the bot /setpoints.')));
+  const plans = planCards(s);
+  if (plans.length) out.push(sec('Best plan'), ...plans);
   if (act.length) out.push(sec('Do this now', act.length), h('div', { class: 'card list' }, act.map(moveRow)));
   if (rest.length) out.push(sec(act.length ? 'The rest' : 'Your balances', rest.length), h('div', { class: 'card list' }, rest.map(moveRow)));
   return out;

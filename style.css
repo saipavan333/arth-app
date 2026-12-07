@@ -699,3 +699,7 @@ a { color: var(--link); text-decoration: none; }
 .nb-fold { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .nb-fold > summary .t { font-size: 14px; font-weight: 620; color: var(--link); }
 .nb-fold > .fold-b { padding-top: 8px; }
+
+.plan { padding: 14px 16px; }
+.plan .t { font-weight: 600; }
+.plan ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 1.4; }
