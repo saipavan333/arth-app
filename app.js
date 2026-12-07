@@ -10,7 +10,7 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
@@ -231,6 +231,7 @@ const ICONS = {
   card: 'M3.5 7.4c0-1 .8-1.9 1.9-1.9h13.2c1 0 1.9.8 1.9 1.9v9.2c0 1-.8 1.9-1.9 1.9H5.4c-1 0-1.9-.8-1.9-1.9zM3.5 10.2h17M7 14.8h3.2',
   star: 'M12 3.4l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9-4.3-4.1 5.9-.8z',
   copy: 'M9 9.3C9 8.6 9.6 8 10.3 8h7.9c.7 0 1.3.6 1.3 1.3v8.9c0 .7-.6 1.3-1.3 1.3h-7.9c-.7 0-1.3-.6-1.3-1.3zM15 8V5.8c0-.7-.6-1.3-1.3-1.3H5.8c-.7 0-1.3.6-1.3 1.3v7.9c0 .7.6 1.3 1.3 1.3H9',
+  bell: 'M6.2 16.5V11a5.8 5.8 0 0 1 11.6 0v5.5l1.7 1.8h-15zM10 20.6a2.2 2.2 0 0 0 4 0',
   refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.6h-4.6',
   back: 'M15 18.5 8.5 12 15 5.5',
   chev: 'M9.5 6l6 6-6 6',
@@ -621,7 +622,10 @@ function normalize(s) {
       flights: AO(pp.flights),
     } : null,
     // 0.17+: absent in older uploads, so null means "this upload predates it"
-    vouchers: Array.isArray(s.vouchers) ? AO(s.vouchers) : null,
+    // 0.18+: the voucher engine, the points engine, and the alerts Arth sent
+    deals: s.deals && typeof s.deals === 'object' ? { readAt: s.deals.readAt || null, yearlyPaise: N(s.deals.yearlyPaise), rows: AO(s.deals.rows), sick: A(s.deals.sick).map(Str) } : null,
+    moves: Array.isArray(s.moves) ? AO(s.moves) : null,
+    inbox: Array.isArray(s.inbox) ? AO(s.inbox) : null,
     advisor: s.advisor && typeof s.advisor === 'object' ? s.advisor : null,
     perks: s.perks && typeof s.perks === 'object' ? s.perks : null,
   };
@@ -692,6 +696,9 @@ const S = {
   offline: null,     // reason the last refresh failed while showing cached data
   animated: new Set(),
   calc: { i: 0, amt: '' },
+  buy: { id: '', amt: '' },
+  seg: 'vouchers',   // Deals: 'vouchers' | 'offers'
+  inboxSeen: null,   // newest alert seen before this visit
 };
 
 /** Show this envelope + snapshot. Freshness always comes from the builtAt INSIDE the ciphertext. */
@@ -705,10 +712,10 @@ const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'cards', label: 'Cards', icon: 'card' },
   { id: 'points', label: 'Points', icon: 'star' },
-  { id: 'offers', label: 'Offers', icon: 'tag' },
+  { id: 'deals', label: 'Deals', icon: 'tag' },
   { id: 'more', label: 'More', icon: 'more' },
 ];
-const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', offers: 'Offers', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', vouchers: 'Vouchers', advisor: 'Card advisor', perks: 'Perks' };
+const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', deals: 'Deals', inbox: 'Alerts', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', advisor: 'Card advisor', perks: 'Perks' };
 
 function go(tab) {
   if (S.tab === tab && !S.sub) { window.scrollTo({ top: 0, behavior: mqReduce.matches ? 'auto' : 'smooth' }); return; }
@@ -747,7 +754,7 @@ const VERDICT = {
   'cannot-value': ['? Can’t value yet', 'grey'],
 };
 const verdictChip = v => { const [t, tone] = VERDICT[v] || [Str(v) || 'Unrated', 'grey']; return chip(t, tone); };
-const KIND = { offer: ['Offer', 'blue'], campaign: ['Campaign', 'violet'], 'cheat-code': ['Cheat code', 'amber'], conversion: ['Conversion', 'green'], upgrade: ['Upgrade', 'green'], transfer: ['Transfer', 'blue'] };
+const KIND = { voucher: ['Voucher', 'green'], offer: ['Offer', 'blue'], campaign: ['Campaign', 'violet'], 'cheat-code': ['Cheat code', 'amber'], conversion: ['Conversion', 'green'], upgrade: ['Upgrade', 'green'], transfer: ['Transfer', 'blue'] };
 const kindChip = k => { const [t, tone] = KIND[k] || [Str(k) || 'Lead', 'grey']; return chip(t, tone); };
 
 const CATEGORY_EMOJI = [
@@ -769,7 +776,7 @@ function buildHeader() {
   const left = h('div', { class: 'top-l' });
   if (S.sub && !tgAtLeast('6.1')) left.append(h('button', { class: 'back', type: 'button', 'aria-label': 'Back', onclick: goBack }, icon('back')));
   left.append(h('div', { style: null }, kicker ? h('div', { class: 'kicker' }, kicker) : null, h('h1', null, title)));
-  return h('header', { class: 'top' + (S.sub ? ' is-sub' : '') }, left, h('div', { class: 'top-r' }, buildPill()));
+  return h('header', { class: 'top' + (S.sub ? ' is-sub' : '') }, left, h('div', { class: 'top-r' }, buildPill(), S.sub ? null : buildBell()));
 }
 function isoToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 
@@ -780,6 +787,13 @@ function buildPill() {
   const btn = h('button', { class: cls, type: 'button', id: 'pill', 'aria-label': 'Refresh — last updated ' + relTime(builtAt), onclick: () => refresh({ manual: true }) },
     h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { id: 'pill-t' }, relTime(builtAt)), icon('refresh'));
   return btn;
+}
+function buildBell() {
+  const list = S.snap && S.snap.inbox;
+  if (!list) return null;
+  const fresh = unseenAlerts(list);
+  return h('button', { class: 'bell', type: 'button', 'aria-label': fresh ? plural(fresh, 'new alert') : 'Alerts', onclick: () => openSub('inbox') },
+    icon('bell'), fresh ? h('span', { class: 'badge num' }, fresh > 9 ? '9+' : String(fresh)) : null);
 }
 function updatePill() {
   const old = document.getElementById('pill');
@@ -832,12 +846,12 @@ function viewNodes() {
   switch (S.sub || S.tab) {
     case 'cards': return viewCards(s);
     case 'points': return viewPoints(s);
-    case 'offers': return viewOffers(s);
+    case 'deals': return viewDeals(s);
+    case 'inbox': return viewInbox(s);
     case 'more': return viewMore(s);
     case 'due': return viewDue(s);
     case 'leaks': return viewLeaks(s);
     case 'statements': return viewStatements(s);
-    case 'vouchers': return viewVouchers(s);
     case 'advisor': return viewAdvisor(s);
     case 'perks': return viewPerks(s);
     case 'settings': return viewSettings(s);
@@ -853,13 +867,29 @@ function viewHome(s) {
   const soon = pending.filter(r => r._days != null && r._days <= HORIZON_DAYS);
   out.push(heroCard(s, soon));
 
-  out.push(sec('Next dues', pending.length || null));
   if (pending.length) {
+    out.push(sec('Next dues', pending.length));
     const list = h('div', { class: 'card list' }, pending.slice(0, 2).map(dueRow),
       moreLink(pending.length > 2 ? `All ${pending.length} bills` : 'Dues and settled bills'));
     out.push(tappable(list, () => openSub('due'), 'Open due bills'));
-  } else {
-    out.push(tappable(emptyCard('🌤️', 'No pending bills', 'Every card with a statement is settled.'), () => openSub('due'), 'Open due bills'));
+  }
+
+  const alerts = A(s.inbox);
+  if (alerts.length) {
+    out.push(sec('Latest alerts'));
+    out.push(tappable(h('div', { class: 'card list' }, alerts.slice(0, 2).map(alertRow), moreLink('All alerts')), () => openSub('inbox'), 'Open alerts'));
+  }
+
+  const save = dealsHeadline(s);
+  if (save) {
+    out.push(sec('Save on what you buy'));
+    out.push(tappable(save, () => { S.seg = 'vouchers'; go('deals'); }, 'Open vouchers'));
+  }
+
+  const move = A(s.moves).find(m => ACT_NOW.includes(m.kind));
+  if (move) {
+    out.push(sec('Points: do this next'));
+    out.push(tappable(h('div', { class: 'card list' }, moveRow({ ...move, url: null }), moreLink('Every balance')), () => go('points'), 'Open points'));
   }
 
   const goal = s.pointsPlan && s.pointsPlan.goal;
@@ -884,16 +914,16 @@ function viewHome(s) {
   const offer = bestOffer(s);
   if (offer) {
     out.push(sec('Best live offer'));
-    out.push(tappable(h('div', { class: 'card list' }, offerItem(offer, true)), () => go('offers'), 'Open offers'));
+    out.push(tappable(h('div', { class: 'card list' }, offerItem(offer, true)), () => { S.seg = 'offers'; go('deals'); }, 'Open offers'));
   }
 
   // quieter pointers to the rest
   const also = [];
-  const alerts = s.conversions.filter(c => c.verdict === 'worth-it' || c.verdict === 'worth-for-a-booking');
-  if (alerts.length) {
+  const convs = s.conversions.filter(c => c.verdict === 'worth-it' || c.verdict === 'worth-for-a-booking');
+  if (convs.length) {
     also.push(tappable(h('div', { class: 'row' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, '🔁'),
-      h('div', { class: 'main' }, h('div', { class: 't' }, plural(alerts.length, 'conversion') + ' worth a look'), h('div', { class: 's' }, Str(alerts[0].title))),
-      icon('chev', 'chev')), () => go('offers'), 'Open conversions'));
+      h('div', { class: 'main' }, h('div', { class: 't' }, plural(convs.length, 'conversion') + ' worth a look'), h('div', { class: 's' }, Str(convs[0].title))),
+      icon('chev', 'chev')), () => { S.seg = 'offers'; go('deals'); }, 'Open conversions'));
   }
   const lk = s.leaks;
   if ((lk.annualRecoverablePaise ?? 0) > 0 || lk.upi.length || lk.bills.length) {
@@ -1264,42 +1294,229 @@ function viewAdvisor(s) {
   return out;
 }
 
-/* ---------------------------------------------------------------- Vouchers (0.17+) */
+/* ---------------------------------------------------------------- shared: a row that opens */
 
-function voucherSummary(s) {
-  const rows = A(s.vouchers);
-  const wins = rows.filter(r => r.how === 'voucher').length;
-  const deals = liveOffers(s).filter(o => o.kind === 'voucher').length;
-  return [wins ? plural(wins, 'brand') + ' cheaper by voucher' : 'Best way to pay each brand', deals ? plural(deals, 'deal') + ' this week' : null].filter(Boolean).join(' · ');
+/** A tap opens the rest. The answer stays in the summary, the details wait inside. */
+function fold(summary, body, cls = '') {
+  const d = h('details', { class: 'fold ' + cls }, h('summary', null, summary, icon('chev', 'chev')), h('div', { class: 'fold-b' }, body));
+  return d;
 }
-const BRAND_LABEL = { bigbasket: 'BigBasket', makemytrip: 'MakeMyTrip', 'amazon pay': 'Amazon Pay' };
-function brandName(b) { const k = Str(b); return BRAND_LABEL[k] || k.replace(/\b\w/g, c => c.toUpperCase()); }
-function pctText(x) { const n = N(x); return n == null ? '—' : (Number.isInteger(n) ? n : n.toFixed(1)) + '%'; }
-function voucherItem(r) {
-  const best = r.how === 'voucher'
-    ? h('div', { class: 's' }, '🎟️ Voucher on ', h('b', null, Str(r.portal) || 'a portal'), ' with ', h('b', null, Str(r.card)))
-    : r.how === 'direct'
-      ? h('div', { class: 's' }, 'Pay direct with ', h('b', null, Str(r.card)))
-      : h('div', { class: 's' }, 'None of your cards pays on it');
-  return h('div', { class: 'item' },
-    h('div', { class: 'head' }, h('div', { class: 't' }, brandName(r.brand)), r.pct != null ? chip(pctText(r.pct), r.how === 'voucher' ? 'green' : 'grey') : null),
-    best,
-    r.how === 'voucher' && r.directPct != null ? h('div', { class: 's' }, 'Paying directly: ' + pctText(r.directPct) + ' · the voucher adds ' + pctText(r.gainPct)) : null,
-    A(r.unpriced).map(u => h('div', { class: 's' }, '⭐ ' + Str(u.card) + ' on ' + Str(u.portal) + ': worth it only if a point is worth ' + (u.breakEvenPaise != null ? money(u.breakEvenPaise) : 'more') + '+')),
-    N(r.unclear) ? h('div', { class: 's' }, '❔ ' + plural(N(r.unclear), 'more route') + ' with terms not confirmed') : null);
+const foldCard = (title, count, body) => fold([h('span', { class: 't' }, title), count != null ? h('span', { class: 'count num' }, String(count)) : null], body, 'card-fold');
+
+/* ---------------------------------------------------------------- Deals: vouchers + card offers */
+
+function viewDeals(s) {
+  const tab = (id, label) => h('button', {
+    type: 'button', class: S.seg === id ? 'on' : '', role: 'tab', 'aria-selected': S.seg === id ? 'true' : 'false',
+    onclick: () => { if (S.seg !== id) { haptic('tab'); S.seg = id; render({ animate: true }); } },
+  }, label);
+  return [
+    h('div', { class: 'seg', role: 'tablist' }, tab('vouchers', '🎟️ Vouchers'), tab('offers', '🏷️ Card offers')),
+    ...(S.seg === 'offers' ? viewOffers(s) : viewVouchers(s)),
+  ];
 }
+
+/* ---------------------------------------------------------------- Vouchers (0.18+) */
+
+const rupees = inr => '₹' + INR0.format(inr);
+const edgeOf = r => { const l = A(r.lanes)[0]; return l ? (N(l.pct) ?? 0) - (r.direct ? N(r.direct.pct) ?? 0 : 0) : 0; };
+const payWith = l => (l.card ? Str(l.card) : 'any UPI app');
+
+function dealsHeadline(s) {
+  const d = s.deals;
+  if (!d || !d.rows.length) return null;
+  const top = d.rows.find(r => r.yours) || [...d.rows].sort((x, y) => edgeOf(y) - edgeOf(x))[0];
+  const l = A(top.lanes)[0];
+  if (!l || edgeOf(top) < 1) return null;
+  const saves = !s.privacy && N(d.yearlyPaise);
+  return h('div', { class: 'card' }, h('div', { class: 'headline' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, '🎟️'),
+    h('div', null,
+      h('div', { class: 'big num' }, saves ? money(d.yearlyPaise) : pct(l.pct) + ' back', saves ? h('small', null, 'a year') : null),
+      h('div', { class: 's' }, saves ? 'with vouchers. Best now: ' + Str(top.name) + ', ' + pct(l.pct) : Str(top.name) + ' at ' + Str(l.where)))));
+}
+
+/* plan:start — the PC engine's planPurchase, on the prices in the upload (tests/miniapp.test.ts holds the two together) */
+function planBuy(row, paise) {
+  const lanes = Array.isArray(row.lanes) ? row.lanes : [], cards = Array.isArray(row.cards) ? row.cards : [];
+  const capOf = c => (c.capInr == null ? Infinity : c.capInr * 100);
+  const best = cards.map(c => ({ c, back: Math.min(paise, capOf(c)) * c.pct / 100 })).sort((x, y) => y.back - x.back)[0] || null;
+  const pieces = [...cards.map(c => ({ v: c.pct, c })), ...lanes.map(l => ({ v: l.pct - 1, l }))]
+    .sort((x, y) => y.v - x.v || (x.l ? 1 : 0) - (y.l ? 1 : 0));
+  const steps = [], left = new Map(), used = new Set();
+  const small = Math.min(20000, paise);
+  let rest = paise;
+  const direct = (c, face) => {
+    const same = steps.find(x => !x.lane && x.card === (c ? c.card : null));
+    const total = (same ? same.face : 0) + face;
+    const back = c ? Math.min(total, capOf(c)) * c.pct / 100 : 0;
+    if (same) Object.assign(same, { face: total, pay: total, back });
+    else steps.push({ lane: null, card: c ? c.card : null, face: total, pay: total, back });
+  };
+  for (const { c, l } of pieces) {
+    if (rest <= 0 || steps.length === 3) break;
+    if (c) {
+      const face = Math.min(rest, capOf(c));
+      if (face < small) continue;
+      direct(c, face);
+      rest -= face;
+      continue;
+    }
+    if (l.pot && used.has(l.pot)) continue;
+    const limit = left.has(l.url) ? left.get(l.url) : l.limitInr == null ? Infinity : l.limitInr;
+    const face = Math.floor(Math.min(rest / 100, limit, l.capInr == null ? Infinity : l.capInr) / l.minInr) * l.minInr;
+    if (!(face > 0) || face * 100 < small) continue;
+    const pay = Math.round(face * (100 - l.offPct + l.feePct));
+    steps.push({ lane: l, card: l.card, face: face * 100, pay, back: Math.round(pay * l.backPct / 100) });
+    if (l.limitInr != null) left.set(l.url, limit - face);
+    if (l.pot) used.add(l.pot);
+    rest -= face * 100;
+  }
+  if (rest > 0) direct(cards.find(c => c.capInr == null) || (best && best.c), rest);
+  const saved = Math.round(steps.reduce((n, x) => n + x.face - x.pay + x.back, 0));
+  const alone = best ? Math.round(best.back) : 0;
+  if (saved - alone < Math.min(1000, paise / 100)) return { steps: [{ lane: null, card: best ? best.c.card : null, face: paise, pay: paise, back: alone }], saved: alone, gain: 0 };
+  return { steps, saved, gain: saved - alone };
+}
+/* plan:end */
+
+function buyResult(row, paise) {
+  if (!row) return [];
+  if (!paise) return [h('p', { class: 'est' }, 'Type what you plan to spend.')];
+  const p = planBuy(row, paise);
+  const out = p.steps.map((x, i) => h('div', { class: 'res best' },
+    h('div', null,
+      h('div', { class: 't' }, (p.steps.length > 1 ? (i + 1) + '. ' : '') + (x.lane ? 'Buy a ' + money(x.face) + ' voucher' : 'Pay ' + money(x.face) + ' directly')),
+      h('div', { class: 's' }, x.lane ? 'at ' + Str(x.lane.where) + ', with ' + payWith(x.lane) : x.card ? 'with ' + Str(x.card) : 'with any card')),
+    h('div', { class: 'v num' }, '−' + money(Math.round(x.face - x.pay + x.back)))));
+  out.push(h('div', { class: 'res-total num' }, h('span', null, 'You save'), h('b', null, money(p.saved))));
+  out.push(h('p', { class: 'est num' }, p.gain > 0 ? money(p.gain) + ' more than paying with your best card alone.' : 'No voucher beats your card here today.'));
+  const first = p.steps.find(x => x.lane);
+  if (first && safeUrl(first.lane.url)) out.push(h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(first.lane.url) }, 'Open ' + Str(first.lane.where), icon('ext')));
+  return out;
+}
+function buyCalculator(rows) {
+  const sorted = [...rows].sort((a, b) => Str(a.name).localeCompare(Str(b.name)));
+  const start = rows.find(r => r.id === S.buy.id) || rows[0];
+  const sel = h('select', { class: 'field sel', 'aria-label': 'Where are you buying?' }, sorted.map(r => h('option', { value: Str(r.id) }, Str(r.name))));
+  sel.value = Str(start.id);
+  const inp = h('input', { class: 'field amt-in num', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '9', placeholder: 'Amount', 'aria-label': 'Amount in rupees' });
+  inp.value = S.buy.amt || '2,000';
+  const outEl = h('div', { class: 'calc-out', 'aria-live': 'polite' });
+  const update = () => {
+    S.buy = { id: sel.value, amt: inp.value };
+    outEl.replaceChildren(...buyResult(rows.find(r => Str(r.id) === sel.value), parseAmount(inp.value)));
+  };
+  sel.addEventListener('change', update);
+  inp.addEventListener('input', update);
+  const quick = h('div', { class: 'quick' }, [100000, 500000, 1500000].map(p => h('button', { type: 'button', class: 'chip grey', onclick: () => { inp.value = INR0.format(p / 100); update(); } }, money(p))));
+  update();
+  return h('div', { class: 'card calc' },
+    h('div', { class: 'calc-h' }, h('span', { 'aria-hidden': 'true' }, '🛒'), h('b', null, 'Buying something?')),
+    h('div', { class: 'calc-row' }, h('div', { class: 'sel-wrap' }, sel, icon('chev')), h('div', { class: 'amt-wrap' }, inp)),
+    quick, outEl);
+}
+
+function dealRow(r, privacy) {
+  const l = A(r.lanes)[0];
+  const limit = x => { const c = [N(x.capInr), N(x.limitInr)].filter(v => v != null); return c.length ? ' · up to ' + rupees(Math.min(...c)) : ''; };
+  return fold([
+    h('div', { class: 'main' },
+      h('div', { class: 't' }, Str(r.name)),
+      h('div', { class: 's' }, Str(l.where) + ' · ' + payWith(l))),
+    h('div', { class: 'end' },
+      h('div', { class: 'rate num' }, pct(l.pct)),
+      !privacy && N(r.gainPaise) ? h('div', { class: 'when num' }, money(r.gainPaise) + ' a month') : null),
+  ], [
+    A(r.lanes).slice(0, 3).map((x, i) => h('div', { class: 'lane' + (i ? '' : ' top') },
+      h('div', null, h('div', { class: 't' }, Str(x.where)), h('div', { class: 's' }, payWith(x) + ' · ' + Str(x.gives) + limit(x))),
+      h('div', { class: 'num' }, pct(x.pct)))),
+    r.direct ? h('div', { class: 'lane dim' }, h('div', null, h('div', { class: 't' }, 'Pay directly'), h('div', { class: 's' }, Str(r.direct.card))), h('div', { class: 'num' }, pct(r.direct.pct))) : null,
+    safeUrl(l.url) ? h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(l.url) }, 'Open ' + Str(l.where), icon('ext')) : null,
+  ], 'row-fold');
+}
+
 function viewVouchers(s) {
-  const rows = A(s.vouchers);
-  const out = [h('div', { class: 'banner blue' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🎟️'),
-    h('div', null, h('b', null, 'Where to buy, how to pay.'), ' Routes from the banks’ own pages, rated on a ₹10,000 purchase after fees. Caps change: check the portal before a big buy.'))];
-  const amazon = rows.find(r => r.brand === 'amazon');
-  if (amazon) { out.push(sec('Amazon')); out.push(h('div', { class: 'card list' }, voucherItem(amazon))); }
-  const rest = rows.filter(r => r.brand !== 'amazon');
-  out.push(sec('Every brand', rest.length || null));
-  out.push(rest.length ? h('div', { class: 'card list' }, rest.map(voucherItem)) : emptyCard('🎟️', 'No brands yet', 'Arth fills this in on the next upload.'));
-  const deals = liveOffers(s).filter(o => o.kind === 'voucher');
-  out.push(sec('Voucher deals this week', deals.length || null));
-  out.push(deals.length ? h('div', { class: 'card list' }, deals.map(o => offerItem(o, false))) : emptyCard('🔎', 'No voucher deals found yet', 'Arth’s watcher checks the feeds every 3 hours.'));
+  const d = s.deals;
+  if (!d) return [emptyCard('⬆️', 'Vouchers need Arth 0.18', 'They show up here once Arth on your PC is updated.')];
+  if (!d.rows.length) return [emptyCard('⏳', 'Reading store prices', 'Arth checks the stores all day. The first prices land within the hour.')];
+  const yours = d.rows.filter(r => r.yours && A(r.lanes).length);
+  const others = d.rows.filter(r => !r.yours && A(r.lanes).length && edgeOf(r) >= 1).sort((a, b) => edgeOf(b) - edgeOf(a));
+  const pay = d.rows.filter(r => !yours.includes(r) && !others.includes(r) && r.direct);
+  const saves = !s.privacy && N(d.yearlyPaise);
+  const top = yours[0] || others[0];
+  const big = h('div', { class: 'big num', 'data-key': 'deals:' + shownAt() });
+  if (saves) countUp(big, d.yearlyPaise, money); else { big.textContent = top ? pct(A(top.lanes)[0].pct) + ' back' : 'Nothing today'; big.classList.add('word'); }
+  const out = [h('section', { class: 'hero save' },
+    h('div', { class: 'lbl' }, saves ? 'Vouchers can save you, a year' : 'Best voucher today'), big,
+    h('div', { class: 'subl' }, saves ? 'on what you already buy' : top ? Str(top.name) + ' at ' + Str(A(top.lanes)[0].where) : 'Paying by card is cheapest right now',
+      d.readAt ? ' · prices read ' + relTime(d.readAt) : ''))];
+  out.push(buyCalculator(d.rows.filter(r => A(r.lanes).length || A(r.cards).length)));
+  if (yours.length) {
+    out.push(sec('Where you shop', yours.length));
+    out.push(h('div', { class: 'card list' }, yours.map(r => dealRow(r, s.privacy))));
+  }
+  if (others.length) {
+    out.push(sec('Biggest discounts today'));
+    out.push(h('div', { class: 'card list' }, others.slice(0, 5).map(r => dealRow(r, s.privacy))));
+    if (others.length > 5) out.push(foldCard('More brands', others.length - 5, others.slice(5).map(r => dealRow(r, s.privacy))));
+  }
+  if (pay.length) out.push(foldCard('Cheaper without a voucher', pay.length, pay.map(r => h('div', { class: 'lane' },
+    h('div', null, h('div', { class: 't' }, Str(r.name)), h('div', { class: 's' }, Str(r.direct.card))), h('div', { class: 'num' }, pct(r.direct.pct))))));
+  const found = liveOffers(s).filter(o => o.kind === 'voucher');
+  if (found.length) {
+    out.push(sec('Spotted in the news', found.length));
+    out.push(h('div', { class: 'card list' }, found.map(o => offerItem(o, false))));
+  }
+  if (d.sick.length) out.push(h('p', { class: 'note' }, '⚠️ Couldn’t read ' + d.sick.join(', ') + ' today.'));
+  out.push(h('p', { class: 'note' }, 'Points count at a low, safe value. Check the price on the store before you pay.'));
+  return out;
+}
+
+/* ---------------------------------------------------------------- Alerts (0.18+) */
+
+const SEEN_KEY = 'arth_alerts_seen';
+function unseenAlerts(list) {
+  const seen = lsGet(SEEN_KEY) || '';
+  return list.filter(n => Str(n.at) > seen).length;
+}
+const alertIcon = n => h('div', { class: 'emo', 'aria-hidden': 'true' }, Str(n.icon) || '🔔');
+/** One line under the title: the lead, else the alert's first sentence. */
+const alertLead = n => Str(n.lead) || Str(A((AO(n.body).find(b => b.t === 'p') || {}).lines)[0]);
+const alertRow = n => h('div', { class: 'row' }, alertIcon(n),
+  h('div', { class: 'main' }, h('div', { class: 't' }, Str(n.title)), alertLead(n) ? h('div', { class: 's clip' }, alertLead(n)) : null),
+  h('div', { class: 'when' }, relTime(n.at)));
+
+/** A notice's blocks, exactly as Arth laid them out for Telegram. */
+function blocks(list) {
+  return AO(list).map(b => {
+    if (b.t === 'p') return h('div', { class: 'nb-p' }, A(b.lines).map(l => h('div', null, Str(l))));
+    if (b.t === 'head') return h('div', { class: 'nb-h' }, Str(b.text));
+    if (b.t === 'foot') return h('div', { class: 'nb-f' }, Str(b.text));
+    if (b.t === 'fold') return fold([h('span', { class: 't' }, Str(b.text))], blocks(b.body), 'nb-fold');
+    if (b.t === 'table') {
+      const right = Array.isArray(b.right) ? b.right : [];
+      const cell = (tag, row) => (Array.isArray(row) ? row : []).map((c, i) => h(tag, { class: right[i] ? 'r num' : '' }, Str(c)));
+      return h('table', { class: 'nb-t' }, Array.isArray(b.head) ? h('thead', null, h('tr', null, cell('th', b.head))) : null,
+        h('tbody', null, A(b.rows).map(r => h('tr', null, cell('td', r)))));
+    }
+    return null;
+  });
+}
+function viewInbox(s) {
+  const list = A(s.inbox);
+  if (!list.length) return [emptyCard('🔔', 'No alerts yet', 'Everything Arth tells you on Telegram is kept here too.')];
+  if (!S.inboxSeen) S.inboxSeen = lsGet(SEEN_KEY) || ' ';
+  const newest = list.reduce((a, n) => (Str(n.at) > a ? Str(n.at) : a), '');
+  if (newest > S.inboxSeen) lsSet(SEEN_KEY, newest);
+  const day = n => { const d = new Date(n.at); return isFinite(d) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''; };
+  const out = [];
+  for (const k of new Set(list.map(day))) {
+    out.push(sec(k === isoToday() ? 'Today' : k ? fmtDate(k, { weekday: true }) : 'Earlier'));
+    out.push(h('div', { class: 'card list' }, list.filter(n => day(n) === k).map(n => fold([
+      alertIcon(n),
+      h('div', { class: 'main' }, h('div', { class: 't' }, Str(n.at) > S.inboxSeen ? h('i', { class: 'new', role: 'img', 'aria-label': 'new' }) : null, Str(n.title)), alertLead(n) ? h('div', { class: 's clip' }, alertLead(n)) : null),
+    ], [blocks(n.body), safeUrl(n.link) ? h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(n.link) }, 'Open ' + hostOf(n.link), icon('ext')) : null], 'row-fold alert'))));
+  }
   return out;
 }
 
@@ -1394,7 +1611,7 @@ function viewMore(s) {
     ['statements', '📄', 'Statements', s.statements.length ? plural(s.statements.length, 'statement') + ' read' : 'None read yet', null],
     ...(s.perks ? [['perks', '🎁', 'Perks', perksSummary(s.perks), perksSoon(s.perks).length ? chip(perksSoon(s.perks).length + ' to use soon', 'amber') : null]] : []),
     ...(s.advisor ? [['advisor', '🧭', 'Card advisor', advisorSummary(s.advisor), advisorAttention(s.advisor) ? chip(advisorAttention(s.advisor) + ' to act on', 'amber') : null]] : []),
-    ...(Array.isArray(s.vouchers) ? [['vouchers', '🎟️', 'Vouchers', voucherSummary(s), null]] : []),
+    ...(s.inbox ? [['inbox', '🔔', 'Alerts', s.inbox.length ? plural(s.inbox.length, 'alert') + ' from Arth' : 'Nothing yet', unseenAlerts(s.inbox) ? chip(unseenAlerts(s.inbox) + ' new', 'blue') : null]] : []),
     ['settings', '⚙️', 'Settings', 'Pairing, privacy, version', null],
   ];
   return [h('div', { class: 'card list menu' }, items.map(([id, em, t, sub, extra]) => tappable(h('div', { class: 'row' },
@@ -1648,31 +1865,64 @@ function balanceCards(s) {
   return out;
 }
 
+const MOVE_TONE = { expiring: 'red', bonus: 'green', goal: 'green', book: 'green', almost: 'amber', keep: 'blue', spend: 'violet', cash: 'violet', small: 'grey', unknown: 'grey' };
+const MOVE_EMOJI = { expiring: '⏰', bonus: '🎁', goal: '🎯', book: '🏨', almost: '🤏', keep: '🔒', spend: '🛍️', cash: '💵', small: '🌱', unknown: '❔' };
+const ACT_NOW = ['expiring', 'bonus', 'goal', 'book', 'almost'];
+function moveRow(m) {
+  return h('div', { class: 'row move' },
+    h('div', { class: 'emo', 'aria-hidden': 'true' }, MOVE_EMOJI[m.kind] || '⭐'),
+    h('div', { class: 'main' },
+      h('div', { class: 'move-h' }, h('span', { class: 't' }, Str(m.program)), chip(Str(m.label), MOVE_TONE[m.kind] || 'grey')),
+      h('div', { class: 'what' }, Str(m.what)),
+      h('div', { class: 's' }, Str(m.why)),
+      h('div', { class: 'nums num' }, h('b', null, NUM.format(N(m.points) ?? 0)), ' points' + (N(m.worthPaise) ? ' · worth ' + money(m.worthPaise) : '') + (N(m.earnedSince) ? ' · +' + NUM.format(m.earnedSince) + ' since' : '')),
+      safeUrl(m.url) ? srcLink(m.url, 'Open') : null));
+}
+function movesView(s) {
+  const worth = s.moves.reduce((a, m) => a + (N(m.worthPaise) ?? 0), 0);
+  const act = s.moves.filter(m => ACT_NOW.includes(m.kind));
+  const rest = s.moves.filter(m => !ACT_NOW.includes(m.kind));
+  const todo = act.length ? plural(act.length, 'move') + ' to make now' : 'Nothing urgent';
+  const big = h('div', { class: 'big num', 'data-key': 'moves:' + shownAt() });
+  const showWorth = !s.privacy && worth > 0;
+  if (showWorth) countUp(big, worth, money); else { big.textContent = todo; big.classList.add('word'); }
+  const out = [h('section', { class: 'hero gold' }, h('div', { class: 'lbl' }, showWorth ? 'Your points, used well, are worth' : 'Your points'), big,
+    h('div', { class: 'subl' }, (showWorth ? todo + ' · ' : '') + plural(s.moves.length, 'balance')))];
+  const old = s.moves.filter(m => m.stale).sort((a, b) => Str(a.asOf).localeCompare(Str(b.asOf)))[0];
+  if (old) out.push(h('div', { class: 'banner amber gap' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🕰️'), h('div', null, h('b', null, 'Balances are from ' + fmtDate(old.asOf) + '.'), ' To update one, send the bot /setpoints.')));
+  if (act.length) out.push(sec('Do this now', act.length), h('div', { class: 'card list' }, act.map(moveRow)));
+  if (rest.length) out.push(sec(act.length ? 'The rest' : 'Your balances', rest.length), h('div', { class: 'card list' }, rest.map(moveRow)));
+  return out;
+}
+
 function viewPoints(s) {
-  const out = [];
+  const out = A(s.moves).length ? movesView(s) : [];
+  const engine = out.length > 0;
   const pp = s.pointsPlan;
   if (pp == null) {
     out.push(h('div', { class: 'banner grey' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '⬆️'),
       h('div', null, h('b', null, 'The planner isn’t in this upload.'), ' What your points can buy shows here once Arth on your PC is 0.14 or newer. Your balances are below.')));
   } else {
-    out.push(h('div', { class: 'banner amber caveat', role: 'note' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🧭'),
+    if (!engine) out.push(h('div', { class: 'banner amber caveat', role: 'note' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🧭'),
       h('div', null, h('b', null, PLAN_CAVEAT), pp.kbChecked ? ' Rates last checked ' + fmtDate(pp.kbChecked, { year: true }) + '.' : '')));
 
     out.push(sec('Your goal'));
     out.push(pp.goal ? goalCard(pp.goal, false) : emptyCard('🎯', 'No goal set', 'Send /goal to the bot to see the list, then /goal and a number to track one. Its progress shows here.'));
 
-    out.push(sec('Stays', pp.stays.length));
-    if (pp.stays.length) pp.stays.forEach((r, i) => out.push(reachCard(r, i)));
-    else out.push(emptyCard('🏨', 'No stays to show yet', 'As your points grow, hotel nights they could buy appear here.'));
-
-    out.push(sec('Flights', pp.flights.length));
-    if (pp.flights.length) pp.flights.forEach((r, i) => out.push(reachCard(r, i)));
-    else out.push(emptyCard('✈️', 'No flights to show yet', 'Award seats your points could reach appear here.'));
+    const trips = [...pp.stays, ...pp.flights];
+    const can = trips.filter(r => r.status !== 'far');
+    const far = trips.filter(r => r.status === 'far');
+    if (can.length) out.push(sec('What they can buy', can.length), ...can.slice(0, 3).map((r, i) => reachCard(r, i)));
+    if (can.length > 3) out.push(foldCard('More within reach', can.length - 3, can.slice(3).map((r, i) => reachCard(r, i))));
+    if (far.length) out.push(foldCard('Further away', far.length, far.map((r, i) => reachCard(r, i))));
+    if (!trips.length) out.push(emptyCard('🏨', 'No trips to show yet', 'As your points grow, nights and seats they could buy appear here.'));
+    else if (engine) out.push(h('p', { class: 'note' }, PLAN_CAVEAT));
 
     const all = [pp.goal, ...pp.stays, ...pp.flights].filter(Boolean);
     if (all.some(r => AO(r.via).some(v => v.secondary))) out.push(h('p', { class: 'note' }, '† ratio from a card site, not the issuer'));
   }
 
+  if (engine) { if (s.points.length) out.push(foldCard('Cash value and expiry', s.points.length, balanceCards(s))); return out; }
   out.push(sec('Balances', s.points.length));
   if (s.points.length) out.push(...balanceCards(s));
   else out.push(emptyCard('💠', 'No points programmes', 'Add balances in Arth on your PC and they’ll show here.'));
