@@ -10,7 +10,7 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
@@ -945,7 +945,7 @@ function homeTiles(s) {
   return h('div', { class: 'tiles' },
     tile('wide' + (first && first._days <= 3 ? ' hot' : ''), 'Bills in the next two weeks', !first ? 'None' : owed > 0 && !s.privacy ? money(owed) : plural(soon.length, 'bill'),
       first ? (soon.length > 1 && !s.privacy ? plural(soon.length, 'bill') + '. ' : '') + Str(first.card) + (first._days < 0 ? ' is ' : ' is due ') + whenText(first._days).replace(/^due /, '') : pendingSorted(s).length ? 'The next one is ' + whenText(pendingSorted(s)[0]._days) : null, () => go('cards')),
-    s.deals ? tile('', yearly ? 'Vouchers save you' : 'Best price', yearly ? money(s.deals.yearlyPaise) : best ? pct(A(best.lanes)[0].pct) : '—', yearly ? 'a year' : best ? Str(best.name) : 'Reading prices', () => openBuy('prices')) : null,
+    s.deals ? tile('', yearly ? 'Vouchers save you' : 'Best price', yearly ? money(s.deals.yearlyPaise) : best ? pct(offOf(best)) : '—', yearly ? 'a year' : best ? Str(best.name) : 'Reading prices', () => openBuy('prices')) : null,
     A(s.moves).length ? tile('', 'Your points', !s.privacy && worth > 0 ? money(worth) : plural(s.moves.length, 'balance'), act ? plural(act, 'move') + ' to make' : 'nothing urgent', () => go('points')) : null);
 }
 
@@ -1294,7 +1294,8 @@ function nearest(t, paise) {
 function viewThing(s) {
   const t = thingNow(s);
   if (!t) return [emptyCard('🛍', 'Not in this update', 'Pick another shop.')];
-  const amounts = t.list.length ? t.list.map(x => x.inr) : [1000, 2000, 5000, 10000];
+  const mix = stackIn(t.row);
+  const amounts = t.list.length ? t.list.map(x => x.inr) : [...new Set([...(mix && N(mix.inr) ? [mix.inr] : []), 1000, 2000, 5000, 10000])].slice(0, 4).sort((a, b) => a - b);
   if (!S.buy.amt) S.buy.amt = INR0.format(amounts[Math.min(1, amounts.length - 1)]);
   const inp = h('input', { class: 'amt-big num', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '10', placeholder: '0', 'aria-label': 'Amount in rupees' });
   inp.value = S.buy.amt;
@@ -1309,7 +1310,7 @@ function viewThing(s) {
     const words = Math.round(paise / 100) + ' ' + t.id;
     outEl.replaceChildren(...(!paise ? [h('p', { class: 'note' }, 'Type what you plan to spend.')]
       : full ? [answerCard(full)]
-        : t.row ? [h('div', { class: 'card answer' }, buyResult(t.row, paise)), askBot(words, 'More ways, in the chat')]
+        : t.row ? [stackIn(t.row) && N(t.row.stack.inr) * 100 === paise ? h('div', { class: 'card answer' }, h('p', { class: 'answer-l' }, (A(t.row.stack.checks).length ? 'Combine these for up to ' : 'Combine these for ') + pct(t.row.stack.pct) + ' off.'), stackSteps(t.row.stack)) : h('div', { class: 'card answer' }, buyResult(t.row, paise)), askBot(words, 'More ways, in the chat')]
           : nearest(t, paise)));
   };
   inp.addEventListener('input', update);
@@ -1339,9 +1340,38 @@ const edgeOf = r => { const l = A(r.lanes)[0]; return l ? (N(l.pct) ?? 0) - (r.d
 const yourOffer = l => (l.offer ? ' · your offer' + (typeof l.offer === 'string' ? ', code ' + l.offer : '') : '');
 const payWith = l => (l.card ? Str(l.card) : l.via === 'card' ? 'any card' : 'any UPI app');
 
+/** 0.25+: what to combine on one bill. */
+const stackIn = r => (r && r.stack && A(r.stack.parts).length ? r.stack : null);
+const offOf = r => { const k = stackIn(r); return k ? N(k.pct) : N((A(r.lanes)[0] || {}).pct); };
+function stackSteps(k) {
+  return [
+    h('div', { class: 'stack' }, A(k.parts).map((p, i) => h('div', { class: 'stack-p' },
+      h('span', { class: 'n num', 'aria-hidden': 'true' }, String(i + 1)),
+      h('div', null, h('div', { class: 't' }, Str(p.act)), p.sure ? null : h('span', { class: 'ask-first' }, 'check first')),
+      h('div', { class: 'v num' }, N(p.paise) > 0 ? '−' + money(Math.round(p.paise / 100) * 100) : '')))),
+    h('p', { class: 'est num' }, (N(k.inr) ? 'On a ' + rupees(k.inr) + ' bill. ' : '') + (A(k.checks).length ? pct(k.surePct) + ' for sure, ' : '') + 'one card alone ' + pct(k.cardPct) + '.'),
+    A(k.checks).length ? h('p', { class: 'est' }, A(k.checks).map(Str).join(' ')) : null,
+  ].filter(Boolean);
+}
+function stackRow(r) {
+  const k = stackIn(r);
+  const first = A(k.parts).find(p => safeUrl(p.url));
+  return fold([
+    h('div', { class: 'main' }, h('div', { class: 't' }, Str(r.name)), h('div', { class: 's' }, A(k.with).map(Str).join(' + '))),
+    h('div', { class: 'end' }, h('div', { class: 'rate num' }, pct(k.pct)), A(k.checks).length ? h('div', { class: 'when' }, 'up to') : null),
+  ], [
+    ...stackSteps(k),
+    h('button', { class: 'btn wide', type: 'button', onclick: () => openThing(r.id) }, 'Try another amount'),
+    first ? h('button', { class: 'btn secondary wide', type: 'button', onclick: () => openExternal(first.url) }, 'Open ' + hostOf(first.url), icon('ext')) : null,
+  ], 'row-fold');
+}
+
 /** Where the owner shops, then the biggest discounts. */
 function bestDeals(s) {
   if (!s.deals) return [];
+  // A newer PC sends whole combinations, best first.
+  const combined = s.deals.rows.filter(r => stackIn(r));
+  if (combined.length) return combined;
   const rows = s.deals.rows.filter(r => A(r.lanes).length && edgeOf(r) >= 1);
   return [...rows.filter(r => r.yours), ...rows.filter(r => !r.yours).sort((a, b) => edgeOf(b) - edgeOf(a))];
 }
@@ -1430,6 +1460,7 @@ function buyResult(row, paise) {
   return out;
 }
 function dealRow(r, privacy) {
+  if (stackIn(r)) return stackRow(r);
   const l = A(r.lanes)[0];
   const limit = x => { const c = [N(x.capInr), N(x.limitInr)].filter(v => v != null); return c.length ? ' · up to ' + rupees(Math.min(...c)) : ''; };
   return fold([
@@ -1460,11 +1491,11 @@ function viewPrices(s) {
   const when = d.readAt ? 'read ' + relTime(d.readAt) : null;
   if (yours.length) {
     out.push(sec('Where you shop', null, when));
-    if (!s.privacy && N(d.yearlyPaise)) out.push(h('p', { class: 'say' }, 'Vouchers can save you ', h('b', null, money(d.yearlyPaise)), ' a year here.'));
+    if (!s.privacy && N(d.yearlyPaise) && !stackIn(yours[0])) out.push(h('p', { class: 'say' }, 'Vouchers can save you ', h('b', null, money(d.yearlyPaise)), ' a year here.'));
     out.push(h('div', { class: 'card list' }, yours.map(r => dealRow(r, s.privacy))));
   }
   if (others.length) {
-    out.push(sec('Biggest discounts', null, yours.length ? null : when));
+    out.push(sec(stackIn(others[0]) ? 'Best combinations' : 'Biggest discounts', null, yours.length ? null : when));
     out.push(h('div', { class: 'card list' }, others.slice(0, 5).map(r => dealRow(r, s.privacy))));
     if (others.length > 5) out.push(foldCard('More shops', others.length - 5, others.slice(5).map(r => dealRow(r, s.privacy))));
   }

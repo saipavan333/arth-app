@@ -751,3 +751,12 @@ button.more-link { display: block; width: 100%; text-align: left; }
 .row-fold > summary .s b { font-weight: 620; } .s b.green { color: var(--green); } .s b.amber { color: var(--amber); }
 .row-fold > summary .amt { font-weight: 660; font-size: 15.5px; }
 .amt-l { align-items: center; }
+
+/* a combination: numbered savings on one bill */
+.stack { display: grid; margin-top: 2px; }
+.stack-p { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 0; }
+.stack-p + .stack-p { border-top: 1px solid var(--line); }
+.stack-p .n { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--green); border: 1.5px solid currentColor; }
+.stack-p .t { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.stack-p .v { font-weight: 700; color: var(--green); white-space: nowrap; }
+.ask-first { display: inline-block; margin-top: 3px; font-size: 12.5px; color: var(--amber, var(--hint)); }
