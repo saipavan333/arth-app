@@ -10,11 +10,13 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
 const STALE_MS = 3 * 60 * 60 * 1000;
+/** A PC that slept through the night is normal; a day is worth saying. */
+const SAY_STALE_MS = 18 * 60 * 60 * 1000;
 const HORIZON_DAYS = 14;
 const WRAP_PREFIX = 'w1.';
 const IDB_NAME = 'arth-miniapp';
@@ -61,6 +63,12 @@ function applyScheme() {
   let dark = mqDark.matches;
   if (tg && inTelegram() && (tg.colorScheme === 'dark' || tg.colorScheme === 'light')) dark = tg.colorScheme === 'dark';
   document.documentElement.dataset.scheme = dark ? 'dark' : 'light';
+  const paper = dark ? '#0e1311' : '#f5f6f2', surface = dark ? '#161c19' : '#ffffff';
+  if (inTelegram() && tgAtLeast('6.1')) {
+    tgTry(tg => tg.setHeaderColor(tgAtLeast('6.9') ? paper : 'secondary_bg_color'));
+    tgTry(tg => tg.setBackgroundColor(paper));
+  }
+  if (inTelegram() && tgAtLeast('7.10')) tgTry(tg => tg.setBottomBarColor(surface));
 }
 
 function initTelegram() {
@@ -73,15 +81,12 @@ function initTelegram() {
   tgTry(tg => tg.expand());
   tgTry(tg => tg.onEvent('themeChanged', applyScheme));
   if (tgAtLeast('6.1')) {
-    tgTry(tg => tg.setHeaderColor('secondary_bg_color'));
-    tgTry(tg => tg.setBackgroundColor('secondary_bg_color'));
     tgTry(tg => tg.BackButton.onClick(goBack));
   }
   if (tgAtLeast('7.0')) {
     tgTry(tg => tg.SettingsButton.onClick(() => { if (S.screen === 'app') openSub('settings'); }));
   }
   if (tgAtLeast('7.7')) tgTry(tg => tg.disableVerticalSwipes());
-  if (tgAtLeast('7.10')) tgTry(tg => tg.setBottomBarColor('secondary_bg_color'));
   if (tgAtLeast('8.0')) tgTry(tg => tg.onEvent('activated', maybeRefresh));
 }
 
@@ -232,6 +237,8 @@ const ICONS = {
   star: 'M12 3.4l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9-4.3-4.1 5.9-.8z',
   copy: 'M9 9.3C9 8.6 9.6 8 10.3 8h7.9c.7 0 1.3.6 1.3 1.3v8.9c0 .7-.6 1.3-1.3 1.3h-7.9c-.7 0-1.3-.6-1.3-1.3zM15 8V5.8c0-.7-.6-1.3-1.3-1.3H5.8c-.7 0-1.3.6-1.3 1.3v7.9c0 .7.6 1.3 1.3 1.3H9',
   bell: 'M6.2 16.5V11a5.8 5.8 0 0 1 11.6 0v5.5l1.7 1.8h-15zM10 20.6a2.2 2.2 0 0 0 4 0',
+  bag: 'M5.2 8.2h13.6l1 11a1 1 0 0 1-1 1.1H5.2a1 1 0 0 1-1-1.1zM8.6 8.2V7a3.4 3.4 0 0 1 6.8 0v1.2',
+  search: 'M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8l4.4 4.4',
   refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.6h-4.6',
   back: 'M15 18.5 8.5 12 15 5.5',
   chev: 'M9.5 6l6 6-6 6',
@@ -255,8 +262,6 @@ const sec = (title, count, aside) =>
 const empty = (em, title, sub) =>
   h('div', { class: 'empty' }, h('span', { class: 'em', 'aria-hidden': 'true' }, em), h('div', { class: 't' }, title), sub ? h('div', { class: 's' }, sub) : null);
 const emptyCard = (em, title, sub) => h('div', { class: 'card' }, empty(em, title, sub));
-const avatar = (name, sm) => h('div', { class: 'av' + (sm ? ' sm' : ''), vars: { '--h': hueOf(name) }, 'aria-hidden': 'true' }, initials(name));
-const aiTag = () => h('span', { class: 'ai' }, '🤖 AI lead · verify before acting');
 
 function srcLink(url, label = 'Source') {
   const safe = safeUrl(url);
@@ -624,6 +629,8 @@ function normalize(s) {
     // 0.17+: absent in older uploads, so null means "this upload predates it"
     // 0.18+: the voucher engine, the points engine, and the alerts Arth sent
     deals: s.deals && typeof s.deals === 'object' ? { readAt: s.deals.readAt || null, yearlyPaise: N(s.deals.yearlyPaise), rows: AO(s.deals.rows), sick: A(s.deals.sick).map(Str) } : null,
+    answers: AO(s.answers),   // 0.23+
+    offersAt: s.offersAt || null,
     moves: Array.isArray(s.moves) ? AO(s.moves) : null,
     inbox: Array.isArray(s.inbox) ? AO(s.inbox) : null,
     month: s.month && typeof s.month === 'object' ? { month: Str(s.month.month), targets: AO(s.month.targets) } : null,
@@ -698,7 +705,8 @@ const S = {
   animated: new Set(),
   calc: { i: 0, amt: '' },
   buy: { id: '', amt: '' },
-  seg: 'vouchers',   // Deals: 'vouchers' | 'offers'
+  seg: 'prices',     // Buy: 'prices' | 'card' | 'offers'
+  find: '',          // what was typed in the finder
   inboxSeen: null,   // newest alert seen before this visit
 };
 
@@ -711,12 +719,12 @@ function shownAt() { return (S.snap && S.snap.builtAt) || (S.env && S.env.builtA
 
 const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
-  { id: 'cards', label: 'Cards', icon: 'card' },
+  { id: 'buy', label: 'Buy', icon: 'bag' },
   { id: 'points', label: 'Points', icon: 'star' },
-  { id: 'deals', label: 'Deals', icon: 'tag' },
+  { id: 'cards', label: 'Cards', icon: 'card' },
   { id: 'more', label: 'More', icon: 'more' },
 ];
-const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', deals: 'Deals', inbox: 'Alerts', more: 'More', due: 'Due', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', month: 'My month', advisor: 'Card advisor', perks: 'Perks' };
+const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', buy: 'Buy', inbox: 'Alerts', more: 'More', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', month: 'This month', advisor: 'Keep or close', perks: 'Perks' };
 
 function go(tab) {
   if (S.tab === tab && !S.sub) { window.scrollTo({ top: 0, behavior: mqReduce.matches ? 'auto' : 'smooth' }); return; }
@@ -747,24 +755,14 @@ const STATUS = {
   stale: ['Statement old', 'grey'],
   paid: ['Settled', 'green'],
 };
-const VERDICT = {
-  'worth-it': ['✓ Worth it', 'green'],
-  'worth-for-a-booking': ['✓ Worth it for a booking', 'green'],
-  hold: ['⏸ Hold', 'amber'],
-  'not-worth-it': ['✕ Not worth it', 'red'],
-  'cannot-value': ['? Can’t value yet', 'grey'],
-};
-const verdictChip = v => { const [t, tone] = VERDICT[v] || [Str(v) || 'Unrated', 'grey']; return chip(t, tone); };
-const KIND = { voucher: ['Voucher', 'green'], offer: ['Offer', 'blue'], campaign: ['Campaign', 'violet'], 'cheat-code': ['Cheat code', 'amber'], conversion: ['Conversion', 'green'], upgrade: ['Upgrade', 'green'], transfer: ['Transfer', 'blue'] };
-const kindChip = k => { const [t, tone] = KIND[k] || [Str(k) || 'Lead', 'grey']; return chip(t, tone); };
 
 const CATEGORY_EMOJI = [
-  [/food|dining|restaurant|swiggy|zomato|eat/i, '🍽️'], [/grocer|quick|zepto|blinkit|instamart/i, '🛒'],
+  [/deliver/i, '🛵'], [/food|dining|restaurant|swiggy|zomato|eat/i, '🍽️'], [/grocer|quick|zepto|blinkit|instamart/i, '🛒'],
   [/fuel|petrol|diesel|shell|hp|bpcl|iocl|indian oil/i, '⛽'], [/flight|travel|air(line|fare|port)?s?|hotel|makemytrip|cleartrip|stays?/i, '✈️'],
   [/movie|entertain|ott|netflix|prime video|hotstar|bookmyshow|district/i, '🎬'], [/spotify|music|youtube|gaana/i, '🎵'],
   [/fibre|fiber|broadband|internet|wi-?fi|postpaid|airtel|jio|vi/i, '📶'],
-  [/shop|amazon|flipkart|online|e-?com/i, '🛍️'], [/util|electric|bill|recharge|broadband|mobile/i, '💡'],
-  [/rent|home|house/i, '🏠'], [/cab|uber|ola|taxi|transport|metro/i, '🚕'], [/health|pharma|medic/i, '💊'],
+  [/shop|amazon|flipkart|online|e-?com|in store/i, '🛍️'], [/util|electric|bill|recharge|broadband|mobile/i, '💡'],
+  [/cloth|fashion|apparel/i, '👕'], [/electronic|gadget/i, '📱'], [/jewel|gold/i, '💍'], [/rent|home|house/i, '🏠'], [/cab|uber|ola|taxi|transport|metro/i, '🚕'], [/health|pharma|medic/i, '💊'],
   [/insur/i, '🛡️'], [/educat|school|fee/i, '🎓'],
 ];
 const catEmoji = c => (CATEGORY_EMOJI.find(([re]) => re.test(Str(c))) || [0, '💳'])[1];
@@ -772,12 +770,13 @@ const catEmoji = c => (CATEGORY_EMOJI.find(([re]) => re.test(Str(c))) || [0, '�
 /* ================================================================ chrome: header, banners, tabs */
 
 function buildHeader() {
-  const title = TITLES[S.sub || S.tab];
-  const kicker = S.sub ? null : S.tab === 'home' ? fmtDate(isoToday(), { weekday: true }) : null;
+  const t = S.sub === 'thing' && S.snap ? thingNow(S.snap) : null;
+  const title = t ? t.name : TITLES[S.sub || S.tab] || 'Arth';
+  const kicker = null;
   const left = h('div', { class: 'top-l' });
   if (S.sub && !tgAtLeast('6.1')) left.append(h('button', { class: 'back', type: 'button', 'aria-label': 'Back', onclick: goBack }, icon('back')));
   left.append(h('div', { style: null }, kicker ? h('div', { class: 'kicker' }, kicker) : null, h('h1', null, title)));
-  return h('header', { class: 'top' + (S.sub ? ' is-sub' : '') }, left, h('div', { class: 'top-r' }, buildPill(), S.sub ? null : buildBell()));
+  return h('header', { class: 'top' + (S.sub ? ' is-sub' : '') }, left, S.sub === 'thing' ? null : h('div', { class: 'top-r' }, buildPill(), S.sub ? null : buildBell()));
 }
 function isoToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 
@@ -807,12 +806,11 @@ function buildBanners() {
     h('span', { class: 'em', 'aria-hidden': 'true' }, em), h('div', null, h('b', null, strong), rest)));
   const builtAt = shownAt();
   if (S.tsAltered) banner('amber', '🕒', 'This data’s timestamp was altered.', ' The real time, from inside the encrypted data: ' + fmtDateTime(builtAt) + '.');
-  if (ageMs(builtAt) > STALE_MS) banner('amber', '⚠️', 'Your PC hasn’t updated since ' + fmtDateTime(builtAt) + '.', ' Open Arth on your PC so the numbers catch up.');
+  if (ageMs(builtAt) > SAY_STALE_MS) banner('amber', '💤', 'Last update: ' + fmtDateTime(builtAt) + '.', ' Arth updates when your PC is on.');
   if (S.offline) {
     const why = S.offline === 'offline' ? 'You’re offline' : S.offline === 'missing' ? 'No data found on GitHub right now' : S.offline === 'limited' ? 'GitHub is rate-limiting this network' : 'Couldn’t reach GitHub';
     banner('grey', '📴', why + '.', ' Showing your last saved copy.');
   }
-  if (S.snap && S.snap.privacy && (S.tab !== 'more' || S.sub)) banner('violet', '🙈', 'Privacy mode is on.', ' Your PC sent no amounts — only dates, names and counts.', 'note');
   if (S.key && S.key.backend == null) banner('grey', '🔑', 'Paired for this visit only.', ' This browser can’t keep the key safely, so you’ll pair again next time.', 'note');
   if (S.source && S.source.override) banner('blue', '🧪', 'Test data source: ', S.source.label, 'note');
   return box;
@@ -826,7 +824,7 @@ function buildTabs() {
     inner.append(h('button', {
       class: 'tab' + (on ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false',
       onclick: () => go(t.id),
-    }, h('span', { class: 'ic-wrap' }, icon(t.icon), t.id === 'more' && urgent ? h('span', { class: 'dot', role: 'img', 'aria-label': 'a bill is due within 3 days' }) : null), t.label));
+    }, h('span', { class: 'ic-wrap' }, icon(t.icon), t.id === 'cards' && urgent ? h('span', { class: 'dot', role: 'img', 'aria-label': 'a bill is due within 3 days' }) : null), t.label));
   }
   return h('nav', { class: 'tabs', 'aria-label': 'Sections' }, inner);
 }
@@ -845,12 +843,12 @@ function render({ animate = false, top = false } = {}) {
 function viewNodes() {
   const s = S.snap;
   switch (S.sub || S.tab) {
-    case 'cards': return viewCards(s);
+    case 'buy': return viewBuy(s);
+    case 'thing': return viewThing(s);
     case 'points': return viewPoints(s);
-    case 'deals': return viewDeals(s);
+    case 'cards': return viewCards(s);
     case 'inbox': return viewInbox(s);
     case 'more': return viewMore(s);
-    case 'due': return viewDue(s);
     case 'leaks': return viewLeaks(s);
     case 'statements': return viewStatements(s);
     case 'month': return viewMonth(s);
@@ -863,17 +861,49 @@ function viewNodes() {
 
 /* ---------------------------------------------------------------- Home */
 
-function viewHome(s) {
-  const out = [];
-  const pending = pendingSorted(s);
-  const soon = pending.filter(r => r._days != null && r._days <= HORIZON_DAYS);
-  out.push(heroCard(s, soon));
+let ROSETTE = null;
+/** The rosette engraved on a banknote: one lobed ring, turned. */
+function rosette() {
+  if (!ROSETTE) {
+    const ring = (radius, depth, lobes) => {
+      let d = '';
+      for (let i = 0, n = lobes * 20; i <= n; i++) {
+        const a = (i / n) * 2 * Math.PI, r = radius * (1 + depth * Math.cos(lobes * a));
+        d += (i ? 'L' : 'M') + (r * Math.cos(a)).toFixed(1) + ' ' + (r * Math.sin(a)).toFixed(1);
+      }
+      return d + 'Z';
+    };
+    ROSETTE = document.createElementNS(SVGNS, 'svg');
+    ROSETTE.setAttribute('viewBox', '-200 -200 400 400');
+    ROSETTE.setAttribute('class', 'rosette');
+    ROSETTE.setAttribute('aria-hidden', 'true');
+    for (const [d, turns, step] of [[ring(150, .24, 8), 8, 5.6], [ring(92, .3, 6), 8, 7.5], [ring(40, .36, 5), 6, 12]]) {
+      for (let k = 0; k < turns; k++) {
+        const p = document.createElementNS(SVGNS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('transform', 'rotate(' + (k * step).toFixed(1) + ')');
+        ROSETTE.append(p);
+      }
+    }
+  }
+  return ROSETTE.cloneNode(true);
+}
 
-  if (pending.length) {
-    out.push(sec('Next dues', pending.length));
-    const list = h('div', { class: 'card list' }, pending.slice(0, 2).map(dueRow),
-      moreLink(pending.length > 2 ? `All ${pending.length} bills` : 'Dues and settled bills'));
-    out.push(tappable(list, () => openSub('due'), 'Open due bills'));
+function viewHome(s) {
+  const out = [askHero(s), homeTiles(s)];
+  const todo = todoList(s);
+  out.push(sec('Do next'));
+  out.push(h('div', { class: 'card list' }, todo.length
+    ? todo.map(x => tappable(h('div', { class: 'row todo' },
+      h('i', { class: 'pip ' + (x.hot ? 'red' : 'gold'), 'aria-hidden': 'true' }),
+      h('div', { class: 'main' }, h('div', { class: 't' }, x.t), x.s ? h('div', { class: 's clip' }, x.s) : null),
+      icon('chev', 'chev')), x.fn, x.t))
+    : h('div', { class: 'row todo' }, h('i', { class: 'pip green', 'aria-hidden': 'true' }), h('div', { class: 'main' }, h('div', { class: 't' }, 'You’re all caught up')))));
+
+  const best = bestDeals(s).slice(0, 3);
+  if (best.length) {
+    out.push(sec('Best prices now', null, s.deals.readAt ? 'read ' + relTime(s.deals.readAt) : null));
+    out.push(h('div', { class: 'card list' }, best.map(r => dealRow(r, s.privacy)), moreButton('All prices', () => openBuy('prices'))));
   }
 
   const alerts = A(s.inbox);
@@ -881,126 +911,54 @@ function viewHome(s) {
     out.push(sec('Latest alerts'));
     out.push(tappable(h('div', { class: 'card list' }, alerts.slice(0, 2).map(alertRow), moreLink('All alerts')), () => openSub('inbox'), 'Open alerts'));
   }
-
-  const save = dealsHeadline(s);
-  if (save) {
-    out.push(sec('Save on what you buy'));
-    out.push(tappable(save, () => { S.seg = 'vouchers'; go('deals'); }, 'Open vouchers'));
-  }
-
-  const move = A(s.moves).find(m => ACT_NOW.includes(m.kind));
-  if (move) {
-    out.push(sec('Points: do this next'));
-    out.push(tappable(h('div', { class: 'card list' }, moveRow({ ...move, url: null }), moreLink('Every balance')), () => go('points'), 'Open points'));
-  }
-
-  const goal = s.pointsPlan && s.pointsPlan.goal;
-  if (goal) {
-    out.push(sec('Your goal'));
-    out.push(tappable(goalCard(goal, true), () => go('points'), 'Open the points planner'));
-  }
-
-  const soonPerks = s.perks ? perksSoon(s.perks) : [];
-  if (soonPerks.length) {
-    out.push(sec('Use it before it lapses', soonPerks.length));
-    out.push(tappable(h('div', { class: 'card list' }, soonPerks.slice(0, 3).map(p => perkItem(p, true)),
-      moreLink(soonPerks.length > 3 ? 'All ' + soonPerks.length + ' perks to use' : 'All your perks')), () => openSub('perks'), 'Open perks'));
-  }
-
-  const tip = topTip(s);
-  if (tip) {
-    out.push(sec('Card tip'));
-    out.push(tappable(tip, () => go('cards'), 'Open the card playbook'));
-  }
-
-  const offer = bestOffer(s);
-  if (offer) {
-    out.push(sec('Best live offer'));
-    out.push(tappable(h('div', { class: 'card list' }, offerItem(offer, true)), () => { S.seg = 'offers'; go('deals'); }, 'Open offers'));
-  }
-
-  // quieter pointers to the rest
-  const also = [];
-  const convs = s.conversions.filter(c => c.verdict === 'worth-it' || c.verdict === 'worth-for-a-booking');
-  if (convs.length) {
-    also.push(tappable(h('div', { class: 'row' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, '🔁'),
-      h('div', { class: 'main' }, h('div', { class: 't' }, plural(convs.length, 'conversion') + ' worth a look'), h('div', { class: 's' }, Str(convs[0].title))),
-      icon('chev', 'chev')), () => { S.seg = 'offers'; go('deals'); }, 'Open conversions'));
-  }
-  const lk = s.leaks;
-  if ((lk.annualRecoverablePaise ?? 0) > 0 || lk.upi.length || lk.bills.length) {
-    also.push(tappable(h('div', { class: 'row' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, '💧'),
-      h('div', { class: 'main' },
-        h('div', { class: 't' }, (lk.annualRecoverablePaise ?? 0) > 0 ? money(lk.annualRecoverablePaise) + ' a year to recover' : 'Money leaks'),
-        h('div', { class: 's' }, [lk.upi.length ? plural(lk.upi.length, 'place') : null, lk.bills.length ? plural(lk.bills.length, 'bill') : null, lk.spikes.length ? plural(lk.spikes.length, 'spike') : null].filter(Boolean).join(' · '))),
-      icon('chev', 'chev')), () => openSub('leaks'), 'Open money leaks'));
-  }
-  if (also.length) { out.push(sec('Also')); out.push(h('div', { class: 'card list menu' }, also)); }
-
-  out.push(h('p', { class: 'foot-note' }, 'Updated ' + relTime(shownAt()) + ' · Arth ' + (s.version || '—'), h('br'), 'Encrypted on your PC; the key stays on this phone.'));
+  out.push(h('p', { class: 'foot-note' }, s.privacy ? 'Privacy mode is on, so your PC sent no amounts.' : 'Updated ' + relTime(shownAt()) + '. Only this phone can read it.'));
   return out;
 }
 const moreLink = text => h('div', { class: 'item more-link' }, h('span', { class: 'src' }, text, icon('chev')));
+const moreButton = (text, fn) => h('button', { type: 'button', class: 'item more-link', onclick: fn }, h('span', { class: 'src' }, text, icon('chev')));
+function openBuy(seg) { S.seg = seg; go('buy'); }
 
-/** The one switch worth knowing today: a cap that is used up, else the biggest gain from switching, else the first rule. */
-function topTip(s) {
-  const pb = s.playbook;
-  if (!pb || !pb.length) return null;
-  const used = pb.find(r => N(r.capSpendPaise) != null && N(r.spendLeftPaise) != null && r.spendLeftPaise <= 0 && nextOf(r));
-  const gain = pb.filter(r => (N(r.switchGainPaise) ?? 0) > 0 && nextOf(r)).sort((a, b) => b.switchGainPaise - a.switchGainPaise)[0];
-  let em, kicker, title, body;
-  if (used) {
-    const n = nextOf(used);
-    em = '🔄'; kicker = Str(used.category) + ' · switch now';
-    title = 'Use ' + Str(n.card) + ' for the rest of the month';
-    body = Str(used.card) + '’s cap is used up. ' + Str(n.card) + ' still gives ' + pct(n.ratePct) + ' back.';
-  } else if (gain) {
-    const n = nextOf(gain);
-    em = '💡'; kicker = Str(gain.category) + ' · when to switch';
-    title = Str(gain.card) + ' first, then ' + Str(n.card);
-    body = (N(gain.capSpendPaise) != null ? 'After ' + money(gain.capSpendPaise) + ' a month the cap is reached. ' : '') + 'Switching then keeps ' + money(gain.switchGainPaise) + ' a month.';
-  } else {
-    const r = pb[0];
-    em = catEmoji(r.category); kicker = Str(r.category);
-    title = 'Use ' + Str(r.card);
-    body = pct(r.ratePct) + ' back' + (A(r.conditions)[0] ? ' · ' + Str(A(r.conditions)[0]) : '');
-  }
-  return h('div', { class: 'card' }, h('div', { class: 'headline tip' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, em),
-    h('div', null, h('div', { class: 'k' }, kicker), h('div', { class: 't' }, title), h('div', { class: 's' }, body))));
+function askHero(s) {
+  const things = thingsOf(s).filter(t => t.quick);
+  const pick = [...things.filter(t => t.shop).slice(0, 2), ...things.filter(t => !t.shop && ['groceries', 'hotel'].includes(t.id))];
+  const open = () => {
+    openBuy('prices');
+    const f = document.getElementById('find');
+    if (f) f.focus();
+  };
+  return h('section', { class: 'hero', 'aria-label': 'Ask Arth' }, rosette(),
+    h('h2', null, 'What are you buying?'),
+    h('p', { class: 'subl' }, 'Arth finds the cheapest way to pay.'),
+    h('button', { type: 'button', class: 'ask', onclick: open }, icon('search'), h('span', null, '5000 swiggy')),
+    pick.length ? h('div', { class: 'ask-chips' }, pick.map(t => h('button', { type: 'button', onclick: () => openThing(t.id) }, Str(t.name)))) : null);
 }
 
-function heroCard(s, soon) {
-  const hero = h('section', { class: 'hero' + (soon.length ? '' : ' calm'), 'aria-label': 'Due in the next 14 days' });
-  if (!soon.length) {
-    hero.append(h('div', { class: 'lbl' }, 'Next 14 days'),
-      h('div', { class: 'big word' }, 'Nothing due 🎉'),
-      h('div', { class: 'subl' }, s.due.pending.length ? `Next bill is ${whenText(pendingSorted(s)[0]._days)}.` : 'No open bills on any card.'));
-    return hero;
-  }
-  const total = soon.reduce((a, r) => a + (N(r.amountPaise) ?? 0), 0);
-  const anyAmount = soon.some(r => N(r.amountPaise) != null);
-  const big = h('div', { class: 'big num', 'data-key': 'hero:' + shownAt() });
-  const overdue = soon.filter(r => r._days < 0).length;
-  const countMode = !(anyAmount && !s.privacy);
-  hero.append(h('div', { class: 'lbl' }, countMode ? 'Bills due in the next 14 days' : 'Still owed in the next 14 days'), big);
-  if (!countMode) countUp(big, total, money); else { big.textContent = plural(soon.length, 'bill'); big.classList.add('word'); }
+function homeTiles(s) {
+  const soon = pendingSorted(s).filter(r => r._days != null && r._days <= HORIZON_DAYS);
+  const owed = soon.reduce((a, r) => a + (N(r.amountPaise) ?? 0), 0);
   const first = soon[0];
-  const firstLate = first._days < 0;
-  hero.append(h('div', { class: 'subl' },
-    countMode ? '' : plural(soon.length, 'card'), countMode ? (firstLate ? '' : 'Next: ') : firstLate ? ' · ' : ' · next ', h('b', null, Str(first.card)), (firstLate ? ' is ' : ' ') + whenText(first._days),
-    overdue > (firstLate ? 1 : 0) ? ` · ${overdue} overdue` : ''));
+  const tile = (cls, k, v, sub, fn) => tappable(h('div', { class: 'card tile-x ' + cls }, h('div', { class: 'k' }, k), h('div', { class: 'v num' }, v), sub ? h('div', { class: 's' }, sub) : null), fn, k);
+  const worth = A(s.moves).reduce((a, m) => a + (N(m.worthPaise) ?? 0), 0);
+  const best = bestDeals(s)[0];
+  const yearly = s.deals && !s.privacy && N(s.deals.yearlyPaise);
+  const act = A(s.moves).filter(m => ACT_NOW.includes(m.kind)).length;
+  return h('div', { class: 'tiles' },
+    tile('wide' + (first && first._days <= 3 ? ' hot' : ''), 'Bills in the next two weeks', !first ? 'None' : owed > 0 && !s.privacy ? money(owed) : plural(soon.length, 'bill'),
+      first ? (soon.length > 1 && !s.privacy ? plural(soon.length, 'bill') + '. ' : '') + Str(first.card) + (first._days < 0 ? ' is ' : ' is due ') + whenText(first._days).replace(/^due /, '') : pendingSorted(s).length ? 'The next one is ' + whenText(pendingSorted(s)[0]._days) : null, () => go('cards')),
+    s.deals ? tile('', yearly ? 'Vouchers save you' : 'Best price', yearly ? money(s.deals.yearlyPaise) : best ? pct(A(best.lanes)[0].pct) : '—', yearly ? 'a year' : best ? Str(best.name) : 'Reading prices', () => openBuy('prices')) : null,
+    A(s.moves).length ? tile('', 'Your points', !s.privacy && worth > 0 ? money(worth) : plural(s.moves.length, 'balance'), act ? plural(act, 'move') + ' to make' : 'nothing urgent', () => go('points')) : null);
+}
 
-  const tl = h('div', { class: 'timeline', 'aria-hidden': 'true' });
-  const track = h('div', { class: 'tl-track' });
-  const last = Math.max(...soon.map(r => clamp(r._days, 0, HORIZON_DAYS)));
-  track.append(h('div', { class: 'tl-fill', vars: { width: ((last / HORIZON_DAYS) * 100).toFixed(1) + '%' } }));
-  soon.forEach((r, i) => {
-    const d = clamp(r._days, 0, HORIZON_DAYS);
-    track.append(h('div', { class: 'tl-dot' + (r._days < 0 ? ' over' : ''), vars: { left: ((d / HORIZON_DAYS) * 100).toFixed(1) + '%', '--i': i } }));
-  });
-  tl.append(track, h('div', { class: 'tl-ticks' }, h('span', null, 'Today'), h('span', null, '1 week'), h('span', null, '2 weeks')));
-  hero.append(tl);
-  return hero;
+/** What needs doing, most urgent first: never more than four. */
+function todoList(s) {
+  const out = [];
+  for (const r of pendingSorted(s)) if (r._days != null && r._days <= 3) out.push({ hot: true, t: 'Pay ' + Str(r.card), s: [N(r.amountPaise) != null && !s.privacy ? money(r.amountPaise) : null, whenText(r._days)].filter(Boolean).join(', '), fn: () => go('cards') });
+  for (const m of A(s.moves)) if (['expiring', 'bonus', 'goal', 'book'].includes(m.kind)) out.push({ hot: m.kind === 'expiring', t: Str(m.program) + ': ' + Str(m.label).toLowerCase(), s: Str(m.what), fn: () => go('points') });
+  for (const r of A(s.playbook)) if (N(r.capSpendPaise) != null && N(r.spendLeftPaise) != null && r.spendLeftPaise <= 0 && nextOf(r)) out.push({ t: Str(r.category) + ': use ' + Str(nextOf(r).card), s: Str(r.card) + '’s limit is used up this month.', fn: () => openBuy('card') });
+  for (const p of s.perks ? perksSoon(s.perks) : []) out.push({ t: Str(p.label), s: Str(p.card) + ', ' + (p.days === 0 ? 'last day' : plural(p.days, 'day') + ' left'), fn: () => openSub('perks') });
+  const o = liveOffers(s).filter(x => !x.community && x.until && daysUntil(x.until) <= 5)[0];
+  if (o) out.push({ t: Str(o.title), s: Str(o.card) + ', ' + endsText(o.until).replace(/^E/, 'e'), fn: () => openBuy('offers') });
+  return out.slice(0, 4);
 }
 
 const s_amount = p => (N(p) == null ? '—' : money(p));
@@ -1028,41 +986,8 @@ function leakHeadline(s, teaser) {
   return card;
 }
 
-/* ---------------------------------------------------------------- Due */
+/* ---------------------------------------------------------------- Bills */
 
-function viewDue(s) {
-  const out = [];
-  const pending = pendingSorted(s);
-  const owed = pending.reduce((a, r) => a + (N(r.amountPaise) ?? 0), 0);
-  const anyAmt = pending.some(r => N(r.amountPaise) != null);
-  out.push(h('div', { class: 'stats' },
-    stat(anyAmt && !s.privacy ? money(owed) : !pending.length && !s.privacy ? money(0) : '—', 'Still owed', anyAmt && pending.length ? 'amber' : ''),
-    stat(String(pending.length), 'Pending', pending.some(r => r._days < 0) ? 'red' : ''),
-    stat(String(s.due.settled.length), 'Settled', s.due.settled.length ? 'green' : '')));
-
-  out.push(sec('Pending', pending.length));
-  out.push(pending.length
-    ? h('div', { class: 'card list' }, pending.map(dueRow))
-    : emptyCard('🎉', 'Nothing pending', 'No open bill on any card.'));
-
-  out.push(sec('Settled', s.due.settled.length));
-  const settled = s.due.settled.map(r => ({ ...r, _days: daysUntil(r.dueDate, r.daysUntilDue) })).sort((a, b) => (b._days ?? 0) - (a._days ?? 0));
-  out.push(settled.length
-    ? h('div', { class: 'card list' }, settled.map(r => h('div', { class: 'row muted-row' },
-      (() => { const d = parseYmd(r.dueDate); return h('div', { class: 'tile green', 'aria-hidden': 'true' }, h('div', { class: 'd num' }, d ? String(d.getDate()) : '✓'), h('div', { class: 'm' }, d ? MONTHS[d.getMonth()] : '')); })(),
-      h('div', { class: 'main' }, h('div', { class: 't' }, Str(r.card)), h('div', { class: 's' }, 'Due ' + fmtDate(r.dueDate) + (r.note ? ' · ' + Str(r.note) : ''))),
-      h('div', { class: 'end' }, (N(r.amountPaise) == null ? null : h('div', { class: 'amt num' }, money(r.amountPaise))), h('div', { class: 'when' }, '✅ settled')))))
-    : emptyCard('🗂️', 'Nothing settled yet', 'Paid bills show up here once Arth sees the payment.'));
-
-  out.push(sec('No statement yet', s.due.noStatement.length));
-  out.push(s.due.noStatement.length
-    ? h('div', { class: 'card list' }, s.due.noStatement.map(c => h('div', { class: 'row' },
-      h('div', { class: 'emo', 'aria-hidden': 'true' }, '📭'),
-      h('div', { class: 'main' }, h('div', { class: 't' }, c), h('div', { class: 's' }, 'Arth hasn’t read a statement for this card')),
-      h('div'))))
-    : emptyCard('📬', 'Every card has a statement', 'Arth has read a statement for each of your cards.'));
-  return out;
-}
 function stat(v, k, tone) {
   return h('div', { class: 'stat' }, h('div', { class: 'v num' + (tone ? ' ' + tone : '') }, v), h('div', { class: 'k' }, k));
 }
@@ -1071,7 +996,7 @@ function dueRow(r) {
   const d = parseYmd(r.dueDate);
   const tone = urgencyTone(days);
   const [st, stTone] = STATUS[r.status] || [Str(r.status) || 'Unknown', 'grey'];
-  const chips = [chip(st, stTone)];
+  const chips = r.status === 'due' ? [] : [chip(st, stTone)];
   if (days != null && days < 0 && r.status !== 'paid') chips.unshift(chip('Overdue', 'red'));
   return h('div', { class: 'row indent' },
     h('div', { class: 'tile ' + (tone === 'green' ? '' : tone), 'aria-hidden': 'true' },
@@ -1079,7 +1004,7 @@ function dueRow(r) {
     h('div', { class: 'main' },
       h('div', { class: 't' }, Str(r.card)),
       r.note ? h('div', { class: 's' }, Str(r.note)) : null,
-      h('div', { class: 'chips' }, chips)),
+      chips.length ? h('div', { class: 'chips' }, chips) : null),
     h('div', { class: 'end' },
       (N(r.amountPaise) == null ? null : h('div', { class: 'amt num' }, money(r.amountPaise))),
       h('div', { class: 'when ' + (tone === 'red' || tone === 'amber' ? tone : '') }, whenText(days))));
@@ -1096,13 +1021,6 @@ function endsText(until) {
   if (d == null) return null;
   return 'Ends ' + fmtDate(until) + ' · ' + (d === 0 ? 'last day today' : d === 1 ? '1 day left' : d + ' days left');
 }
-/** The offer to show on Home: issuer-sourced, with a stated benefit, ending soonest. */
-function bestOffer(s) {
-  const live = liveOffers(s).filter(o => !o.community);
-  const dated = live.filter(o => o.until && daysUntil(o.until) != null).sort((a, b) => daysUntil(a.until) - daysUntil(b.until));
-  return dated.find(o => o.benefit) || dated[0] || live.find(o => o.deadline) || live.find(o => o.benefit) || null;
-}
-
 async function copyText(text) {
   try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall back */ }
   try {
@@ -1116,77 +1034,52 @@ async function copyText(text) {
   } catch { return false; }
 }
 
-/** One offer. compact = the Home teaser: no buttons inside (the whole card is the button). */
-function offerItem(o, compact) {
+const offerRank = o => { const d = o.until ? daysUntil(o.until) : null; return d != null ? d : o.deadline ? 500 : 1000; };
+/** One offer: what you get and when it ends; the terms, the code and the source are a tap away. */
+function offerRow(o) {
   const d = o.until ? daysUntil(o.until) : null;
   const fact = (label, value) => (value ? [h('dt', null, label), h('dd', null, value)] : null);
-  const facts = [
-    fact('🎁 Benefit', Str(o.benefit)),
-    fact('📍 Where', Str(o.where)),
-    o.until && d != null ? [h('dt', null, '⏳ Ends'), h('dd', { class: d <= 3 ? 'urgent' : '' }, endsText(o.until).replace(/^Ends /, ''))] : null,
-    compact ? null : fact('📄 Terms', Str(o.terms)),
-  ].filter(Boolean);
   const code = Str(o.code).trim();
-  return h('div', { class: 'item' },
-    h('div', { class: 'head' },
-      kindChip(o.kind),
-      compact ? chip(Str(o.card), 'grey') : null,
-      o.community ? chip('👥 Community post — unverified', 'amber') : null,
-      d != null ? null : o.deadline ? chip('⏳ Deadline', 'amber') : null),
-    h('div', { class: 't' }, Str(o.title)),
-    !o.benefit && o.detail ? h('div', { class: 'd' }, Str(o.detail)) : null,
+  const facts = [fact('You get', Str(o.benefit)), fact('Where', Str(o.where)), fact('Terms', Str(o.terms))].filter(Boolean);
+  return fold([
+    h('div', { class: 'main' }, h('div', { class: 't' }, Str(o.title)),
+      h('div', { class: 's' + (d != null && d <= 3 ? ' urgent' : '') }, [Str(o.card) || 'Any card', d != null ? endsText(o.until) : null].filter(Boolean).join(' · '))),
+    h('div'),
+  ], [
+    !o.benefit && o.detail ? h('p', { class: 'para' }, Str(o.detail)) : null,
     facts.length ? h('dl', { class: 'facts' }, facts) : null,
-    code && !compact ? h('div', { class: 'code-row' }, h('span', { class: 'muted small' }, '🎟️ Code'),
-      h('button', { class: 'code', type: 'button', 'aria-label': 'Copy promo code ' + code,
-        onclick: async () => { const ok = await copyText(code); haptic(ok ? 'success' : 'error'); toast(ok ? 'Code copied' : 'Couldn’t copy — press and hold the code'); } },
-      h('span', { class: 'code-t' }, code), icon('copy'), h('span', { class: 'cp' }, 'Copy'))) : null,
-    code && compact ? h('div', { class: 'd' }, '🎟️ Has a promo code') : null,
-    compact ? null : h('div', { class: 'foot' }, o.community ? srcLink(o.url, 'Unverified post') : srcLink(o.url), aiTag()));
+    code ? h('div', { class: 'code-row' }, h('button', { class: 'code', type: 'button', 'aria-label': 'Copy promo code ' + code,
+      onclick: async () => { const ok = await copyText(code); haptic(ok ? 'success' : 'error'); toast(ok ? 'Code copied' : 'Couldn’t copy. Press and hold the code.'); } },
+    h('span', { class: 'code-t' }, code), icon('copy'), h('span', { class: 'cp' }, 'Copy'))) : null,
+    o.community ? h('p', { class: 'est' }, 'Someone posted this on a forum, so check it first.') : null,
+    safeUrl(o.url) ? h('button', { class: 'btn secondary wide', type: 'button', onclick: () => openExternal(o.url) }, 'Read it on ' + hostOf(o.url), icon('ext')) : null,
+  ], 'row-fold');
+}
+
+const VERDICT_WORDS = { 'worth-it': ['Worth it', 'green'], 'worth-for-a-booking': ['Worth it for a booking', 'green'], hold: ['Wait', 'amber'], 'cannot-value': ['Can’t tell yet', 'grey'], 'not-worth-it': ['Skip it', 'grey'] };
+function conversionRow(c) {
+  const [word, tone] = VERDICT_WORDS[c.verdict] || [Str(c.verdict), 'grey'];
+  return fold([
+    h('div', { class: 'main' }, h('div', { class: 't' }, Str(c.title)), h('div', { class: 's' }, h('b', { class: tone }, word), c.until ? ' · ' + endsText(c.until) : '')),
+    h('div'),
+  ], [
+    A(c.lines).length ? h('ul', { class: 'lines' }, A(c.lines).map(l => h('li', null, Str(l)))) : null,
+    safeUrl(c.url) ? h('button', { class: 'btn secondary wide', type: 'button', onclick: () => openExternal(c.url) }, 'Read it on ' + hostOf(c.url), icon('ext')) : null,
+  ], 'row-fold');
 }
 
 function viewOffers(s) {
   const out = [];
-  out.push(h('div', { class: 'banner blue' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🤖'),
-    h('div', null, h('b', null, 'Leads, not promises.'), ' Arth’s AI scan found these — check the source before you act.')));
+  const live = liveOffers(s).sort((a, b) => offerRank(a) - offerRank(b));
+  const when = s.offersAt ? 'checked ' + relTime(s.offersAt) : null;
+  out.push(sec('Offers on your cards', null, when));
+  out.push(live.length ? h('div', { class: 'card list' }, live.slice(0, 8).map(offerRow)) : emptyCard('🏷️', 'No offers right now', 'Arth looks every day, and drops an offer the day it ends.'));
+  if (live.length > 8) out.push(foldCard('More offers', live.length - 8, live.slice(8).map(offerRow)));
 
-  out.push(sec('Conversions & upgrades', s.conversions.length));
-  if (s.conversions.length) {
-    const order = { 'worth-it': 0, 'worth-for-a-booking': 1, hold: 2, 'cannot-value': 3, 'not-worth-it': 4 };
-    const convs = [...s.conversions].sort((a, b) => (order[a.verdict] ?? 5) - (order[b.verdict] ?? 5));
-    out.push(h('div', { class: 'card list' }, convs.map(c => h('div', { class: 'item' },
-      h('div', { class: 'head' }, verdictChip(c.verdict), kindChip(c.kind)),
-      h('div', { class: 't' }, Str(c.title)),
-      A(c.lines).length ? h('ul', { class: 'lines' }, A(c.lines).map(l => h('li', null, Str(l)))) : null,
-      h('div', { class: 'foot' },
-        c.until ? chip('⏳ until ' + fmtDate(c.until), daysUntil(c.until) <= 7 ? 'amber' : 'grey') : null,
-        srcLink(c.url), aiTag())))));
-  } else out.push(emptyCard('🔁', 'No conversions to judge', 'Transfer and upgrade verdicts appear here.'));
-
-  const live = liveOffers(s);
-  const ended = s.offers.length - live.length;
-  out.push(sec('Offers by card', live.length));
-  if (live.length) {
-    const groups = new Map();
-    for (const o of live) { const k = Str(o.card) || 'Any card'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
-    const rank = o => { const d = o.until ? daysUntil(o.until) : null; return d != null ? d : o.deadline ? 500 : 1000; };
-    for (const [cardName, list] of groups) {
-      list.sort((a, b) => rank(a) - rank(b));
-      const soonest = Math.min(...list.map(rank));
-      out.push(h('div', { class: 'card list' },
-        h('div', { class: 'group-h' }, avatar(cardName, true), h('div', null, h('div', { class: 't' }, cardName),
-          h('div', { class: 's' }, plural(list.length, 'lead') + (soonest < 500 ? ' · ⏳ next ends in ' + (soonest === 0 ? 'hours' : plural(soonest, 'day')) : soonest === 500 ? ' · ⏳ has deadlines' : '')))),
-        list.map(o => offerItem(o, false))));
-    }
-  } else out.push(emptyCard('🏷️', 'No offers right now', 'New card offers show up here after Arth’s next scan.'));
-  if (ended > 0) out.push(h('p', { class: 'note' }, '🗓️ ' + plural(ended, 'offer') + ' that already ended ' + (ended === 1 ? 'is' : 'are') + ' hidden.'));
-
-  out.push(sec('Announced changes', s.changes.length));
-  out.push(s.changes.length
-    ? h('div', { class: 'card list' }, s.changes.map(c => h('div', { class: 'item' },
-      h('div', { class: 'head' }, chip('📣 ' + (Str(c.card) || 'All cards'), 'violet'), c.effective ? chip('from ' + fmtDate(c.effective, { year: true }), daysUntil(c.effective) <= 30 ? 'amber' : 'grey') : null),
-      h('div', { class: 't' }, Str(c.title)),
-      h('div', { class: 'foot' }, srcLink(c.url), aiTag()))))
-    : emptyCard('📰', 'No announced changes', 'Fee, reward or lounge changes to your cards land here.'));
+  const order = Object.keys(VERDICT_WORDS);
+  const convs = s.conversions.filter(c => !c.until || (daysUntil(c.until) ?? 0) >= 0).sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict));
+  if (convs.length) out.push(sec('Moving points, or changing a card'), h('div', { class: 'card list' }, convs.map(conversionRow)));
+  out.push(h('p', { class: 'note' }, 'Arth reads these in the news. Check the source before you act.'));
   return out;
 }
 
@@ -1255,20 +1148,8 @@ const ADV = {
 const advLabel = a => (ADV[a] || [Str(a), 'grey'])[0];
 function advisorAttention(adv) { return A(adv.cards).filter(c => c.action !== 'keep').length + A(adv.apply).length; }
 function advisorSummary(adv) {
-  const c = adv.counts || {};
-  const parts = Object.keys(ADV).filter(k => N(c[k])).map(k => advLabel(k).replace('✓ ', '') + ' ' + c[k]);
-  if (N(c.apply)) parts.push('Apply ' + c.apply);
-  return parts.join(' · ') || 'Every card earns its place';
-}
-function advisorTile(s) {
-  if (!s.advisor) return null;
-  const n = advisorAttention(s.advisor);
-  return tappable(h('div', { class: 'card list' },
-    h('div', { class: 'item' },
-      h('div', { class: 'head' }, chip('🧭 Card advisor', 'violet'), n ? chip(n + ' to act on', 'amber') : chip('All good', 'green')),
-      h('div', { class: 't' }, n ? 'Your wallet has ' + plural(n, 'move') + ' worth making' : 'Every card earns its place'),
-      h('div', { class: 's' }, advisorSummary(s.advisor))),
-    moreLink('Keep, close, upgrade or apply')), () => openSub('advisor'), 'Open the card advisor');
+  const n = advisorAttention(adv);
+  return n ? plural(n, 'thing') + ' to look at' : 'Every card earns its place';
 }
 const confChip = c => c === 'high' ? null : chip(c === 'low' ? 'low confidence' : 'medium confidence', c === 'low' ? 'amber' : 'grey');
 function viewAdvisor(s) {
@@ -1316,16 +1197,138 @@ function fold(summary, body, cls = '') {
 }
 const foldCard = (title, count, body) => fold([h('span', { class: 't' }, title), count != null ? h('span', { class: 'count num' }, String(count)) : null], body, 'card-fold');
 
-/* ---------------------------------------------------------------- Deals: vouchers + card offers */
+/* ---------------------------------------------------------------- Buy: best prices, which card, card offers */
 
-function viewDeals(s) {
+const SEGS = [['prices', 'Best prices'], ['card', 'Which card'], ['offers', 'Card offers']];
+function viewBuy(s) {
   const tab = (id, label) => h('button', {
     type: 'button', class: S.seg === id ? 'on' : '', role: 'tab', 'aria-selected': S.seg === id ? 'true' : 'false',
     onclick: () => { if (S.seg !== id) { haptic('tab'); S.seg = id; render({ animate: true }); } },
   }, label);
   return [
-    h('div', { class: 'seg', role: 'tablist' }, tab('vouchers', '🎟️ Vouchers'), tab('offers', '🏷️ Card offers')),
-    ...(S.seg === 'offers' ? viewOffers(s) : viewVouchers(s)),
+    h('div', { class: 'seg', role: 'tablist' }, SEGS.map(x => tab(...x))),
+    ...(S.seg === 'offers' ? viewOffers(s) : S.seg === 'card' ? viewWhichCard(s) : viewPrices(s)),
+  ];
+}
+
+/** Everything Arth can price: what the PC answered in full, then every other shop it reads. */
+function thingsOf(s) {
+  const rows = s.deals ? s.deals.rows.filter(r => A(r.lanes).length || A(r.cards).length) : [];
+  const full = AO(s.answers).map(a => ({ id: Str(a.id), name: Str(a.name), emoji: Str(a.emoji), shop: !!a.shop, list: AO(a.list), row: rows.find(r => r.id === a.id) || null, quick: true }));
+  const rest = rows.filter(r => !full.some(t => t.id === r.id)).map((r, i) => ({ id: Str(r.id), name: Str(r.name), emoji: '', shop: true, list: [], row: r, quick: !full.length && (r.yours || i < 6) }));
+  return [...full, ...rest];
+}
+function openThing(id, amt) {
+  S.buy = { id, amt: amt ? INR0.format(amt) : '' };
+  openSub('thing');
+}
+const thingNow = s => thingsOf(s).find(t => t.id === S.buy.id) || null;
+
+/** "5000 swiggy", "swiggy 5k" → the amount, and what matches the words. */
+function matchThings(things, text) {
+  const words = Str(text).toLowerCase().replace(/[₹,]/g, '').split(/\s+/).filter(Boolean);
+  const num = words.find(w => /^\d+(\.\d+)?k?$/.test(w));
+  const q = words.filter(w => w !== num).join(' ');
+  const starts = t => (t.name + ' ' + t.id).toLowerCase().split(/\s+/).some(w => w.startsWith(q)) || t.name.toLowerCase().startsWith(q);
+  const has = t => t.name.toLowerCase().includes(q);
+  const hits = q ? [...things.filter(starts), ...things.filter(t => !starts(t) && has(t))].slice(0, 6) : [];
+  return { q, amt: num ? Math.round(parseFloat(num) * (num.endsWith('k') ? 1000 : 1)) : 0, hits };
+}
+
+/** What the phone can't work out, the chat can. */
+function askBot(text, label) {
+  return h('button', {
+    type: 'button', class: 'btn secondary wide',
+    onclick: async () => {
+      const ok = await copyText(text);
+      haptic(ok ? 'success' : 'error');
+      toast(ok ? 'Copied. Paste it in the chat.' : 'In the chat, type: ' + text);
+      if (ok && inTelegram()) setTimeout(() => tgTry(tg => tg.close()), 1200);
+    },
+  }, label || 'Ask in the chat');
+}
+
+const thingFace = t => h('span', { class: 'face' + (t.emoji && !t.shop ? ' emo-x' : ''), 'aria-hidden': 'true' }, t.emoji && !t.shop ? t.emoji : initials(t.name));
+function finder(s) {
+  const things = thingsOf(s);
+  if (!things.length) return null;
+  const inp = h('input', { class: 'find', id: 'find', type: 'search', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '40', placeholder: '5000 swiggy', 'aria-label': 'What are you buying?' });
+  inp.value = S.find;
+  const out = h('div', { 'aria-live': 'polite' });
+  const update = () => {
+    S.find = inp.value;
+    const m = matchThings(things, inp.value);
+    const open = t => () => { S.find = ''; openThing(t.id, m.amt); };
+    out.replaceChildren(
+      !m.q ? h('div', { class: 'things' }, things.filter(t => t.quick).map(t => h('button', { type: 'button', class: 'thing', onclick: open(t) }, thingFace(t), h('span', { class: 'n' }, t.name))))
+        : m.hits.length ? h('div', { class: 'card list hits' }, m.hits.map(t => h('button', { type: 'button', class: 'hit', onclick: open(t) }, thingFace(t), h('span', { class: 't' }, t.name), m.amt ? h('span', { class: 'num muted' }, rupees(m.amt)) : null, icon('chev', 'chev'))))
+          : h('div', { class: 'card' }, h('p', { class: 'para' }, 'Arth’s phone app doesn’t have “' + m.q + '”. The chat can look it up.'), askBot(inp.value.trim())));
+  };
+  inp.addEventListener('input', update);
+  inp.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const m = matchThings(things, inp.value);
+    if (m.hits[0]) { inp.blur(); S.find = ''; openThing(m.hits[0].id, m.amt); }
+  });
+  update();
+  return h('section', { class: 'finder', 'aria-label': 'What are you buying?' }, h('label', { class: 'find-w' }, icon('search'), inp), out);
+}
+
+/** One answer, as the PC worked it out: the saving first, then the steps. */
+function answerCard(v) {
+  const body = AO(v.body);
+  const first = !v.lead && body[0] && body[0].t === 'p' ? body[0] : null;
+  const lead = Str(v.lead) || (first ? Str(A(first.lines)[0]) : '');
+  const rest = first ? [...(A(first.lines).length > 1 ? [{ ...first, lines: A(first.lines).slice(1) }] : []), ...body.slice(1)] : body;
+  return h('div', { class: 'card answer' },
+    lead ? h('p', { class: 'answer-l' }, lead) : null,
+    h('div', { class: 'fold-b' }, blocks(rest)),
+    safeUrl(v.link) ? h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(v.link) }, 'Open ' + hostOf(v.link), icon('ext')) : null);
+}
+/** An amount the PC didn't work out: the closest one it did, said plainly. */
+function nearest(t, paise) {
+  const v = [...t.list].sort((a, b) => Math.abs(a.inr * 100 - paise) - Math.abs(b.inr * 100 - paise))[0];
+  const ask = askBot(Math.round(paise / 100) + ' ' + t.id, 'Ask for ' + money(paise) + ' in the chat');
+  return v ? [h('p', { class: 'say' }, 'This is for ', h('b', null, rupees(v.inr)), ', the closest amount.'), answerCard(v), ask] : [ask];
+}
+function viewThing(s) {
+  const t = thingNow(s);
+  if (!t) return [emptyCard('🛍', 'Not in this update', 'Pick another shop.')];
+  const amounts = t.list.length ? t.list.map(x => x.inr) : [1000, 2000, 5000, 10000];
+  if (!S.buy.amt) S.buy.amt = INR0.format(amounts[Math.min(1, amounts.length - 1)]);
+  const inp = h('input', { class: 'amt-big num', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '10', placeholder: '0', 'aria-label': 'Amount in rupees' });
+  inp.value = S.buy.amt;
+  const outEl = h('div', { class: 'thing-out', 'aria-live': 'polite' });
+  const picks = amounts.map(n => h('button', { type: 'button', class: 'pick num', onclick: () => { haptic('tab'); inp.value = INR0.format(n); update(); } }, rupees(n)));
+  const update = () => {
+    S.buy.amt = inp.value;
+    inp.style.width = (Math.max(1, inp.value.length) * .58 + .2) + 'em';
+    const paise = parseAmount(inp.value);
+    const full = t.list.find(x => x.inr * 100 === paise);
+    picks.forEach((b, i) => { const on = amounts[i] * 100 === paise; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    const words = Math.round(paise / 100) + ' ' + t.id;
+    outEl.replaceChildren(...(!paise ? [h('p', { class: 'note' }, 'Type what you plan to spend.')]
+      : full ? [answerCard(full)]
+        : t.row ? [h('div', { class: 'card answer' }, buyResult(t.row, paise)), askBot(words, 'More ways, in the chat')]
+          : nearest(t, paise)));
+  };
+  inp.addEventListener('input', update);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+  update();
+  return [
+    h('div', { class: 'amount' }, h('label', { class: 'amt-l' }, h('span', { 'aria-hidden': 'true' }, '₹'), inp), h('div', { class: 'picks' }, picks)),
+    outEl,
+    s.deals && s.deals.readAt ? h('p', { class: 'note' }, 'Prices read ' + relTime(s.deals.readAt) + '. Check the price on the store before you pay.') : null,
+  ].filter(Boolean);
+}
+
+function viewWhichCard(s) {
+  if (s.playbook == null) return [s.bestCard.length ? bestCardList(s) : emptyCard('💳', 'No card advice yet', 'Once Arth knows where you spend, it ranks your cards here.')];
+  if (!s.playbook.length) return [emptyCard('💳', 'No card advice yet', 'Once Arth sees where you spend, it tells you which card to use and when to switch.')];
+  return [
+    h('div', { class: 'card list' }, s.playbook.map(r => playRow(r, s.privacy))),
+    sec('Check an amount'),
+    calculator(s.playbook),
   ];
 }
 
@@ -1336,17 +1339,11 @@ const edgeOf = r => { const l = A(r.lanes)[0]; return l ? (N(l.pct) ?? 0) - (r.d
 const yourOffer = l => (l.offer ? ' · your offer' + (typeof l.offer === 'string' ? ', code ' + l.offer : '') : '');
 const payWith = l => (l.card ? Str(l.card) : l.via === 'card' ? 'any card' : 'any UPI app');
 
-function dealsHeadline(s) {
-  const d = s.deals;
-  if (!d || !d.rows.length) return null;
-  const top = d.rows.find(r => r.yours) || [...d.rows].sort((x, y) => edgeOf(y) - edgeOf(x))[0];
-  const l = A(top.lanes)[0];
-  if (!l || edgeOf(top) < 1) return null;
-  const saves = !s.privacy && N(d.yearlyPaise);
-  return h('div', { class: 'card' }, h('div', { class: 'headline' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, '🎟️'),
-    h('div', null,
-      h('div', { class: 'big num' }, saves ? money(d.yearlyPaise) : pct(l.pct) + ' back', saves ? h('small', null, 'a year') : null),
-      h('div', { class: 's' }, saves ? 'with vouchers. Best now: ' + Str(top.name) + ', ' + pct(l.pct) : Str(top.name) + ' at ' + Str(l.where)))));
+/** Where the owner shops, then the biggest discounts. */
+function bestDeals(s) {
+  if (!s.deals) return [];
+  const rows = s.deals.rows.filter(r => A(r.lanes).length && edgeOf(r) >= 1);
+  return [...rows.filter(r => r.yours), ...rows.filter(r => !r.yours).sort((a, b) => edgeOf(b) - edgeOf(a))];
 }
 
 /* plan:start — the PC engine's planPurchase, on the prices in the upload (tests/miniapp.test.ts holds the two together) */
@@ -1432,35 +1429,13 @@ function buyResult(row, paise) {
   if (first && safeUrl(first.lane.url)) out.push(h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(first.lane.url) }, 'Open ' + Str(first.lane.where), icon('ext')));
   return out;
 }
-function buyCalculator(rows) {
-  const sorted = [...rows].sort((a, b) => Str(a.name).localeCompare(Str(b.name)));
-  const start = rows.find(r => r.id === S.buy.id) || rows[0];
-  const sel = h('select', { class: 'field sel', 'aria-label': 'Where are you buying?' }, sorted.map(r => h('option', { value: Str(r.id) }, Str(r.name))));
-  sel.value = Str(start.id);
-  const inp = h('input', { class: 'field amt-in num', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '9', placeholder: 'Amount', 'aria-label': 'Amount in rupees' });
-  inp.value = S.buy.amt || '2,000';
-  const outEl = h('div', { class: 'calc-out', 'aria-live': 'polite' });
-  const update = () => {
-    S.buy = { id: sel.value, amt: inp.value };
-    outEl.replaceChildren(...buyResult(rows.find(r => Str(r.id) === sel.value), parseAmount(inp.value)));
-  };
-  sel.addEventListener('change', update);
-  inp.addEventListener('input', update);
-  const quick = h('div', { class: 'quick' }, [100000, 500000, 1500000].map(p => h('button', { type: 'button', class: 'chip grey', onclick: () => { inp.value = INR0.format(p / 100); update(); } }, money(p))));
-  update();
-  return h('div', { class: 'card calc' },
-    h('div', { class: 'calc-h' }, h('span', { 'aria-hidden': 'true' }, '🛒'), h('b', null, 'Buying something?')),
-    h('div', { class: 'calc-row' }, h('div', { class: 'sel-wrap' }, sel, icon('chev')), h('div', { class: 'amt-wrap' }, inp)),
-    quick, outEl);
-}
-
 function dealRow(r, privacy) {
   const l = A(r.lanes)[0];
   const limit = x => { const c = [N(x.capInr), N(x.limitInr)].filter(v => v != null); return c.length ? ' · up to ' + rupees(Math.min(...c)) : ''; };
   return fold([
     h('div', { class: 'main' },
       h('div', { class: 't' }, Str(r.name)),
-      h('div', { class: 's' }, Str(l.where) + ' · ' + payWith(l))),
+      h('div', { class: 's' }, Str(l.where))),
     h('div', { class: 'end' },
       h('div', { class: 'rate num' }, pct(l.pct)),
       !privacy && N(r.gainPaise) ? h('div', { class: 'when num' }, money(r.gainPaise) + ' a month') : null),
@@ -1473,40 +1448,29 @@ function dealRow(r, privacy) {
   ], 'row-fold');
 }
 
-function viewVouchers(s) {
+function viewPrices(s) {
   const d = s.deals;
-  if (!d) return [emptyCard('⬆️', 'Vouchers need Arth 0.18', 'They show up here once Arth on your PC is updated.')];
-  if (!d.rows.length) return [emptyCard('⏳', 'Reading store prices', 'Arth checks the stores all day. The first prices land within the hour.')];
-  const yours = d.rows.filter(r => r.yours && A(r.lanes).length);
-  const others = d.rows.filter(r => !r.yours && A(r.lanes).length && edgeOf(r) >= 1).sort((a, b) => edgeOf(b) - edgeOf(a));
-  const pay = d.rows.filter(r => !yours.includes(r) && !others.includes(r) && r.direct);
-  const saves = !s.privacy && N(d.yearlyPaise);
-  const top = yours[0] || others[0];
-  const big = h('div', { class: 'big num', 'data-key': 'deals:' + shownAt() });
-  if (saves) countUp(big, d.yearlyPaise, money); else { big.textContent = top ? pct(A(top.lanes)[0].pct) + ' back' : 'Nothing today'; big.classList.add('word'); }
-  const out = [h('section', { class: 'hero save' },
-    h('div', { class: 'lbl' }, saves ? 'Vouchers can save you, a year' : 'Best voucher today'), big,
-    h('div', { class: 'subl' }, saves ? 'on what you already buy' : top ? Str(top.name) + ' at ' + Str(A(top.lanes)[0].where) : 'Paying by card is cheapest right now',
-      d.readAt ? ' · prices read ' + relTime(d.readAt) : ''))];
-  out.push(buyCalculator(d.rows.filter(r => A(r.lanes).length || A(r.cards).length)));
+  const out = [finder(s)].filter(Boolean);
+  if (!d) return [...out, emptyCard('⬆️', 'Prices need a newer Arth', 'They show up here once Arth on your PC is updated.')];
+  if (!d.rows.length) return [...out, emptyCard('⏳', 'Reading store prices', 'Arth checks the stores all day. The first prices land within the hour.')];
+  const best = bestDeals(s);
+  const yours = best.filter(r => r.yours);
+  const others = best.filter(r => !r.yours);
+  const pay = d.rows.filter(r => !best.includes(r) && r.direct);
+  const when = d.readAt ? 'read ' + relTime(d.readAt) : null;
   if (yours.length) {
-    out.push(sec('Where you shop', yours.length));
+    out.push(sec('Where you shop', null, when));
+    if (!s.privacy && N(d.yearlyPaise)) out.push(h('p', { class: 'say' }, 'Vouchers can save you ', h('b', null, money(d.yearlyPaise)), ' a year here.'));
     out.push(h('div', { class: 'card list' }, yours.map(r => dealRow(r, s.privacy))));
   }
   if (others.length) {
-    out.push(sec('Biggest discounts today'));
+    out.push(sec('Biggest discounts', null, yours.length ? null : when));
     out.push(h('div', { class: 'card list' }, others.slice(0, 5).map(r => dealRow(r, s.privacy))));
-    if (others.length > 5) out.push(foldCard('More brands', others.length - 5, others.slice(5).map(r => dealRow(r, s.privacy))));
+    if (others.length > 5) out.push(foldCard('More shops', others.length - 5, others.slice(5).map(r => dealRow(r, s.privacy))));
   }
   if (pay.length) out.push(foldCard('Cheaper without a voucher', pay.length, pay.map(r => h('div', { class: 'lane' },
     h('div', null, h('div', { class: 't' }, Str(r.name)), h('div', { class: 's' }, Str(r.direct.card))), h('div', { class: 'num' }, pct(r.direct.pct))))));
-  const found = liveOffers(s).filter(o => o.kind === 'voucher');
-  if (found.length) {
-    out.push(sec('Spotted in the news', found.length));
-    out.push(h('div', { class: 'card list' }, found.map(o => offerItem(o, false))));
-  }
-  if (d.sick.length) out.push(h('p', { class: 'note' }, '⚠️ Couldn’t read ' + d.sick.join(', ') + ' today.'));
-  out.push(h('p', { class: 'note' }, 'Points count at a low, safe value. Check the price on the store before you pay.'));
+  if (d.sick.length) out.push(h('p', { class: 'note' }, 'Couldn’t read ' + d.sick.join(', ') + ' today.'));
   return out;
 }
 
@@ -1524,10 +1488,24 @@ const alertRow = n => h('div', { class: 'row' }, alertIcon(n),
   h('div', { class: 'main' }, h('div', { class: 't' }, Str(n.title)), alertLead(n) ? h('div', { class: 's clip' }, alertLead(n)) : null),
   h('div', { class: 'when' }, relTime(n.at)));
 
+/** "1️⃣ Buy a voucher" and the lines under it read as one numbered step. */
+function stepLines(lines) {
+  const all = [];
+  for (const l of lines) {
+    const m = /^(\d)\uFE0F?\u20E3\s*(.*)$/u.exec(l);
+    if (m) all.push({ n: m[1], text: [m[2]] });
+    else if (all.length && all[all.length - 1].n) all[all.length - 1].text.push(l.trim());
+    else all.push({ n: null, text: [l] });
+  }
+  return all.map(x => (x.n
+    ? h('div', { class: 'nb-step' }, h('span', { class: 'n num' }, x.n), h('div', null, h('div', { class: 't' }, x.text[0]), x.text.slice(1).map(t => h('div', { class: 's' }, t))))
+    : h('div', null, x.text[0])));
+}
+
 /** A notice's blocks, exactly as Arth laid them out for Telegram. */
 function blocks(list) {
   return AO(list).map(b => {
-    if (b.t === 'p') return h('div', { class: 'nb-p' }, A(b.lines).map(l => h('div', null, Str(l))));
+    if (b.t === 'p') return h('div', { class: 'nb-p' }, stepLines(A(b.lines).map(Str)));
     if (b.t === 'head') return h('div', { class: 'nb-h' }, Str(b.text));
     if (b.t === 'foot') return h('div', { class: 'nb-f' }, Str(b.text));
     if (b.t === 'fold') return fold([h('span', { class: 't' }, Str(b.text))], blocks(b.body), 'nb-fold');
@@ -1564,7 +1542,7 @@ function viewLeaks(s) {
   const lk = s.leaks;
   const out = [leakHeadline(s, false)];
 
-  out.push(sec('Where a better card pays back', lk.upi.length));
+  if (lk.upi.length) out.push(sec('Where a better card pays back'));
   if (lk.upi.length) {
     const rows = [...lk.upi].sort((a, b) => (N(b.missedPaise) ?? 0) - (N(a.missedPaise) ?? 0));
     const nums = rows.some(r => N(r.spendPaise) != null || N(r.missedPaise) != null);
@@ -1583,13 +1561,13 @@ function viewLeaks(s) {
       tbl.append(h('div', { class: 'tr total', vars: cols, role: 'row' }, h('div', { role: 'cell' }, 'Total', h('div', { class: 's muted small' }, 'over the checked period')), h('div', { class: 'r num', role: 'cell' }, money(spent)), h('div', { class: 'r num gain', role: 'cell' }, '+' + money(back))));
     }
     out.push(tbl);
-  } else out.push(emptyCard('🎯', 'No leaks found', 'Every place you spent already got your best card.'));
+  }
   const rangeBits = [];
   if (lk.savingsFrom && lk.savingsThrough) rangeBits.push(`Savings checked from ${fmtDate(lk.savingsFrom, { year: true })} to ${fmtDate(lk.savingsThrough, { year: true })}.`);
   if (lk.uncategorisedCount > 0) rangeBits.push(`${plural(lk.uncategorisedCount, 'transaction')} still uncategorised — tag them on your PC to sharpen this.`);
   if (rangeBits.length) out.push(h('p', { class: 'note' }, (lk.uncategorisedCount > 0 ? '🏷️ ' : '📅 ') + rangeBits.join(' ')));
 
-  out.push(sec('Subscriptions & bills', lk.bills.length));
+  if (lk.bills.length) out.push(sec('Subscriptions & bills'));
   if (lk.bills.length) {
     const CAD = { monthly: '/mo', quarterly: '/qtr', annual: '/yr' };
     const bills = [...lk.bills].sort((a, b) => (N(b.annualPaise) ?? 0) - (N(a.annualPaise) ?? 0));
@@ -1607,9 +1585,9 @@ function viewLeaks(s) {
           N(b.perPaymentPaise) == null ? null : h('div', { class: 'amt num' }, money(b.perPaymentPaise) + (CAD[b.cadence] || '')),
           h('div', { class: 'when num' }, N(b.annualPaise) == null ? '' : money(b.annualPaise) + ' a year')));
     })));
-  } else out.push(emptyCard('🧾', 'No recurring bills spotted', 'Subscriptions and repeat bills will show here.'));
+  }
 
-  out.push(sec('Spending spikes', lk.spikes.length));
+  if (lk.spikes.length) out.push(sec('Spending spikes'));
   if (lk.spikes.length) {
     const spikes = [...lk.spikes].sort((a, b) => (N(b.pct) ?? 0) - (N(a.pct) ?? 0));
     const maxAmt = Math.max(1, ...spikes.flatMap(x => [N(x.paise) ?? 0, N(x.usualPaise) ?? 0]));
@@ -1632,54 +1610,67 @@ function viewLeaks(s) {
       h('span', null, h('i', { vars: { background: '#f2a03a' } }), 'This month'),
       h('span', null, h('i', { vars: { background: 'var(--hint)', opacity: '.45' } }), 'Usual month')));
     out.push(box);
-  } else out.push(emptyCard('🧊', 'No spending spikes', 'Every category is running at its usual pace.'));
+  }
   return out;
 }
 
 /* ---------------------------------------------------------------- More */
 
 function viewMore(s) {
-  const pending = pendingSorted(s);
-  const owed = pending.reduce((a, r) => a + (N(r.amountPaise) ?? 0), 0);
-  const urgent = pending.filter(r => r._days != null && r._days <= 3).length;
   const lk = s.leaks;
+  const fresh = s.inbox ? unseenAlerts(s.inbox) : 0;
   const items = [
-    ['due', '📅', 'Due', pending.length ? plural(pending.length, 'bill') + ' pending' + (owed && !s.privacy ? ' · ' + money(owed) : '') : 'Nothing pending', urgent ? chip(urgent + ' urgent', 'red') : null],
-    ['leaks', '💧', 'Money leaks', (lk.annualRecoverablePaise ?? 0) > 0 ? money(lk.annualRecoverablePaise) + ' a year to recover' : lk.upi.length || lk.bills.length ? [lk.upi.length ? plural(lk.upi.length, 'place') : null, lk.bills.length ? plural(lk.bills.length, 'bill') : null].filter(Boolean).join(' · ') : 'Nothing leaking', null],
+    ...(s.inbox ? [['inbox', '🔔', 'Alerts', s.inbox.length ? plural(s.inbox.length, 'alert') + ' from Arth' : 'Nothing yet', fresh ? chip(fresh + ' new', 'green') : null]] : []),
+    ...(s.month ? [['month', '🗓️', 'This month', 'Money, one habit, one trip', null]] : []),
+    ['leaks', '💧', 'Money leaks', (lk.annualRecoverablePaise ?? 0) > 0 ? money(lk.annualRecoverablePaise) + ' a year to recover' : lk.upi.length || lk.bills.length ? [lk.upi.length ? plural(lk.upi.length, 'place') : null, lk.bills.length ? plural(lk.bills.length, 'bill') : null].filter(Boolean).join(', ') : 'Nothing leaking', null],
     ['statements', '📄', 'Statements', s.statements.length ? plural(s.statements.length, 'statement') + ' read' : 'None read yet', null],
-    ...(s.month ? [['month', '🗓️', 'My month', 'Money, one habit, one trip', null]] : []),
-    ...(s.perks ? [['perks', '🎁', 'Perks', perksSummary(s.perks), perksSoon(s.perks).length ? chip(perksSoon(s.perks).length + ' to use soon', 'amber') : null]] : []),
-    ...(s.advisor ? [['advisor', '🧭', 'Card advisor', advisorSummary(s.advisor), advisorAttention(s.advisor) ? chip(advisorAttention(s.advisor) + ' to act on', 'amber') : null]] : []),
-    ...(s.inbox ? [['inbox', '🔔', 'Alerts', s.inbox.length ? plural(s.inbox.length, 'alert') + ' from Arth' : 'Nothing yet', unseenAlerts(s.inbox) ? chip(unseenAlerts(s.inbox) + ' new', 'blue') : null]] : []),
-    ['settings', '⚙️', 'Settings', 'Pairing, privacy, version', null],
+    ['settings', '⚙️', 'Settings', 'Pairing and privacy', null],
   ];
-  return [h('div', { class: 'card list menu' }, items.map(([id, em, t, sub, extra]) => tappable(h('div', { class: 'row' },
-    h('div', { class: 'emo', 'aria-hidden': 'true' }, em),
-    h('div', { class: 'main' }, h('div', { class: 't' }, t), h('div', { class: 's' }, sub)),
-    h('div', { class: 'end-row' }, extra, icon('chev', 'chev'))), () => openSub(id), t))),
-  h('p', { class: 'foot-note' }, 'Arth Mini App ' + APP_VERSION + ' · data from Arth ' + (s.version || '—'))];
+  return [menu(items)];
 }
+const menu = items => h('div', { class: 'card list menu' }, items.map(([id, em, t, sub, extra]) => tappable(h('div', { class: 'row' },
+  h('div', { class: 'emo', 'aria-hidden': 'true' }, em),
+  h('div', { class: 'main' }, h('div', { class: 't' }, t), sub ? h('div', { class: 's' }, sub) : null),
+  h('div', { class: 'end-row' }, extra, icon('chev', 'chev'))), () => openSub(id), t)));
 
-/* ---------------------------------------------------------------- Cards: the playbook + calculator */
+/* ---------------------------------------------------------------- Cards: bills, perks, keep or close */
 
 function viewCards(s) {
-  if (s.playbook == null) {
-    // An upload from before Arth 0.14: no playbook. Fall back to the simple best-card list.
-    const out = [h('div', { class: 'banner grey' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '⬆️'),
-      h('div', null, h('b', null, 'The full playbook isn’t in this upload.'), ' Caps, switch points and the calculator arrive once Arth on your PC is 0.14 or newer.'))];
-    out.push(sec('Best card by category', s.bestCard.length || null));
-    out.push(s.bestCard.length ? bestCardList(s) : emptyCard('💳', 'No card advice yet', 'Once Arth knows where you spend, it ranks your cards here.'));
-    return out;
-  }
-  if (!s.playbook.length) return [advisorTile(s), emptyCard('💳', 'No playbook yet', 'Once Arth sees where you spend, it tells you which card to use and when to switch.')].filter(Boolean);
-  return [
-    advisorTile(s),
-    calculator(s.playbook),
-    sec('Which card, and when', s.playbook.length),
-    ...s.playbook.map(r => playCard(r, s.privacy)),
+  const pending = pendingSorted(s);
+  const owed = pending.reduce((a, r) => a + (N(r.amountPaise) ?? 0), 0);
+  const out = [sec('Bills', null, owed > 0 && !s.privacy ? money(owed) + ' to pay' : null)];
+  out.push(pending.length ? h('div', { class: 'card list' }, pending.map(dueRow)) : emptyCard('🎉', 'Nothing to pay', 'No open bill on any card.'));
+  const settled = s.due.settled.map(r => ({ ...r, _days: daysUntil(r.dueDate, r.daysUntilDue) })).sort((a, b) => (b._days ?? 0) - (a._days ?? 0));
+  if (settled.length) out.push(foldCard('Paid', settled.length, settled.map(r => h('div', { class: 'lane' }, h('div', null, h('div', { class: 't' }, Str(r.card)), h('div', { class: 's' }, 'Due ' + fmtDate(r.dueDate) + (r.note ? ', ' + Str(r.note) : ''))), h('div', { class: 'num' }, N(r.amountPaise) == null ? '✓' : money(r.amountPaise))))));
+  if (s.due.noStatement.length) out.push(foldCard('No statement yet', s.due.noStatement.length, s.due.noStatement.map(c => h('div', { class: 'lane' }, h('div', { class: 't' }, c), h('div')))));
+
+  const soon = s.perks ? perksSoon(s.perks) : [];
+  if (soon.length) out.push(sec('Use before it lapses'), tappable(h('div', { class: 'card list' }, soon.slice(0, 3).map(p => perkItem(p, true)), soon.length > 3 ? moreLink('All ' + soon.length) : null), () => openSub('perks'), 'Open perks'));
+
+  const rows = [
+    ...(s.perks ? [['perks', '🎁', 'Perks', perksSummary(s.perks), null]] : []),
+    ...(s.advisor ? [['advisor', '⚖️', 'Keep or close', advisorSummary(s.advisor), null]] : []),
+    ['statements', '📄', 'Statements', s.statements.length ? plural(s.statements.length, 'statement') + ' read' : 'None read yet', null],
   ];
+  out.push(sec('About your cards'), menu(rows));
+
+  if (s.changes.length) out.push(foldCard('Rule changes', s.changes.length, s.changes.map(c => h('div', { class: 'item' },
+    h('div', { class: 't' }, Str(c.title)),
+    h('div', { class: 'd' }, [Str(c.card) || 'All cards', c.effective ? 'from ' + fmtDate(c.effective, { year: true }) : null].filter(Boolean).join(', ')),
+    safeUrl(c.url) ? h('div', { class: 'foot' }, srcLink(c.url)) : null))));
+  return out;
 }
 const nextOf = r => (r.next && typeof r.next === 'object' && r.next.card ? r.next : null);
+
+function playRow(r, privacy) {
+  const left = N(r.spendLeftPaise), used = N(r.capSpendPaise) != null && left != null && left <= 0 && nextOf(r);
+  const now = used ? nextOf(r) : r;
+  return fold([
+    h('div', { class: 'emo', 'aria-hidden': 'true' }, catEmoji(r.category)),
+    h('div', { class: 'main' }, h('div', { class: 't' }, Str(now.card)), h('div', { class: 's' }, Str(r.category))),
+    h('div', { class: 'end' }, h('div', { class: 'rate num' }, pct(now.ratePct)), used ? h('div', { class: 'when' }, 'next best') : null),
+  ], playCard(r, privacy), 'row-fold play');
+}
 
 function playCard(r, privacy) {
   const capSpend = N(r.capSpendPaise), left = N(r.spendLeftPaise), next = nextOf(r);
@@ -1711,13 +1702,11 @@ function playCard(r, privacy) {
       h('div', { class: 's' }, usedUp ? 'use this for the rest of the month' : capSpend != null || r.capped === true ? 'then, once the cap is reached' : 'if the first card can’t be used')),
     h('div', { class: 'rate num' + (usedUp ? '' : ' dim') }, pct(next.ratePct))) : null;
   const gain = N(r.switchGainPaise);
-  return h('div', { class: 'card play' },
-    h('div', { class: 'play-h' }, h('div', { class: 'emo', 'aria-hidden': 'true' }, catEmoji(r.category)),
-      h('div', { class: 'main' }, h('div', { class: 't' }, Str(r.category)),
-        N(r.monthlySpendPaise) != null ? h('div', { class: 's num' }, 'You spend about ' + money(r.monthlySpendPaise) + ' a month here') : null)),
+  return [
+    N(r.monthlySpendPaise) != null ? h('p', { class: 'est num' }, 'You spend about ' + money(r.monthlySpendPaise) + ' a month here.') : null,
     step1, step2,
-    gain != null && gain > 0 ? h('div', { class: 'gain-line' }, chip('＋' + money(gain) + ' a month', 'green'), h('span', null, 'kept by switching after the cap')) : null,
-    A(r.conditions).length ? h('ul', { class: 'lines cond' }, A(r.conditions).map(c => h('li', null, Str(c)))) : null);
+    gain != null && gain > 0 ? h('p', { class: 'est num' }, 'Switching after the limit keeps ' + money(gain) + ' a month.') : null,
+    A(r.conditions).length ? h('ul', { class: 'lines cond' }, A(r.conditions).map(c => h('li', null, Str(c)))) : null];
 }
 
 /** Typed text → paise. "2,000" → 200000. */
@@ -1796,7 +1785,7 @@ function bestCardList(s) {
 
 /* ---------------------------------------------------------------- Points: the planner + balances */
 
-const PLAN_CAVEAT = 'Examples of scale, not quotes — award prices move, seats may not exist, transfers are one-way.';
+const PLAN_CAVEAT = 'Examples, not quotes. Award prices move, seats may be gone, and a transfer can’t be undone.';
 
 function reachStatus(r) {
   if (r.status === 'can-book') {
@@ -1917,6 +1906,14 @@ function moveRow(m) {
       h('div', { class: 'nums num' }, h('b', null, NUM.format(N(m.points) ?? 0)), ' points' + (N(m.worthPaise) ? ' · worth ' + money(m.worthPaise) : '') + (N(m.earnedSince) ? ' · +' + NUM.format(m.earnedSince) + ' since' : '')),
       safeUrl(m.url) ? srcLink(m.url, 'Open') : null));
 }
+/** A balance with nothing to do: one line, the rest a tap away. */
+function restRow(m) {
+  return fold([
+    h('div', { class: 'emo', 'aria-hidden': 'true' }, MOVE_EMOJI[m.kind] || '⭐'),
+    h('div', { class: 'main' }, h('div', { class: 't' }, Str(m.program)), h('div', { class: 's' }, Str(m.label))),
+    h('div', { class: 'end' }, h('div', { class: 'amt num' }, N(m.worthPaise) ? money(m.worthPaise) : NUM.format(N(m.points) ?? 0)), h('div', { class: 'when num' }, N(m.worthPaise) ? NUM.format(N(m.points) ?? 0) + ' points' : 'points')),
+  ], [h('p', { class: 'para strong' }, Str(m.what)), h('p', { class: 'est' }, Str(m.why)), safeUrl(m.url) ? srcLink(m.url, 'Open') : null], 'row-fold play');
+}
 /* Several balances together: one card per plan, however many moves share it. */
 function planCards(s) {
   const seen = new Map();
@@ -1935,14 +1932,14 @@ function movesView(s) {
   const big = h('div', { class: 'big num', 'data-key': 'moves:' + shownAt() });
   const showWorth = !s.privacy && worth > 0;
   if (showWorth) countUp(big, worth, money); else { big.textContent = todo; big.classList.add('word'); }
-  const out = [h('section', { class: 'hero gold' }, h('div', { class: 'lbl' }, showWorth ? 'Your points, used well, are worth' : 'Your points'), big,
+  const out = [h('section', { class: 'hero worth' }, rosette(), h('div', { class: 'lbl' }, showWorth ? 'Your points, used well, are worth' : 'Your points'), big,
     h('div', { class: 'subl' }, (showWorth ? todo + ' · ' : '') + plural(s.moves.length, 'balance')))];
   const old = s.moves.filter(m => m.stale).sort((a, b) => Str(a.asOf).localeCompare(Str(b.asOf)))[0];
-  if (old) out.push(h('div', { class: 'banner amber gap' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🕰️'), h('div', null, h('b', null, 'Balances are from ' + fmtDate(old.asOf) + '.'), ' To update one, send the bot /setpoints.')));
+  if (old) out.push(h('div', { class: 'banner amber gap' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🕰️'), h('div', null, h('b', null, 'Your balances are from ' + fmtDate(old.asOf) + '.'), ' Send the chat /setpoints to update one.')));
   const plans = planCards(s);
   if (plans.length) out.push(sec('Best plan'), ...plans);
   if (act.length) out.push(sec('Do this now', act.length), h('div', { class: 'card list' }, act.map(moveRow)));
-  if (rest.length) out.push(sec(act.length ? 'The rest' : 'Your balances', rest.length), h('div', { class: 'card list' }, rest.map(moveRow)));
+  if (rest.length) out.push(sec(act.length ? 'The rest' : 'Your balances'), h('div', { class: 'card list' }, rest.map(restRow)));
   return out;
 }
 
@@ -1957,14 +1954,13 @@ function viewPoints(s) {
     if (!engine) out.push(h('div', { class: 'banner amber caveat', role: 'note' }, h('span', { class: 'em', 'aria-hidden': 'true' }, '🧭'),
       h('div', null, h('b', null, PLAN_CAVEAT), pp.kbChecked ? ' Rates last checked ' + fmtDate(pp.kbChecked, { year: true }) + '.' : '')));
 
-    out.push(sec('Your goal'));
-    out.push(pp.goal ? goalCard(pp.goal, false) : emptyCard('🎯', 'No goal set', 'Send /goal to the bot to see the list, then /goal and a number to track one. Its progress shows here.'));
+    if (pp.goal) out.push(sec('Your goal'), goalCard(pp.goal, false));
 
     const trips = [...pp.stays, ...pp.flights];
     const can = trips.filter(r => r.status !== 'far');
     const far = trips.filter(r => r.status === 'far');
-    if (can.length) out.push(sec('What they can buy', can.length), ...can.slice(0, 3).map((r, i) => reachCard(r, i)));
-    if (can.length > 3) out.push(foldCard('More within reach', can.length - 3, can.slice(3).map((r, i) => reachCard(r, i))));
+    if (trips.length) out.push(sec('What they can buy'));
+    if (can.length) out.push(foldCard('Within reach', can.length, can.map((r, i) => reachCard(r, i))));
     if (far.length) out.push(foldCard('Further away', far.length, far.map((r, i) => reachCard(r, i))));
     if (!trips.length) out.push(emptyCard('🏨', 'No trips to show yet', 'As your points grow, nights and seats they could buy appear here.'));
     else if (engine) out.push(h('p', { class: 'note' }, PLAN_CAVEAT));
