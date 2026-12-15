@@ -804,3 +804,32 @@ button.more-link { display: block; width: 100%; text-align: left; }
 .stack-p .t { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
 .stack-p .v { font-weight: 700; color: var(--green); white-space: nowrap; }
 .ask-first { display: inline-block; margin-top: 3px; font-size: 12.5px; color: var(--amber, var(--hint)); }
+
+/* ---------- booking a trip step by step (0.27) ---------- */
+.win { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 14px; font-size: 14.5px; font-weight: 600; line-height: 1.4; color: var(--green); }
+.win .ic { width: 18px; height: 18px; flex: none; }
+.near { padding: 16px; margin: 14px 0 10px; } .near .t { font-weight: 680; font-size: 16px; } .near p { margin-top: 4px; font-size: 14.5px; line-height: 1.45; color: var(--sub); }
+.near-bar { display: block; height: 8px; margin-top: 12px; border-radius: 99px; overflow: hidden; background: var(--grey-bg); }
+.near-bar i { display: block; height: 100%; border-radius: 99px; background: var(--gold); }
+.walk-of { font-size: 14px; color: var(--hint); padding: 2px 6px 0; }
+.walk-bar { display: flex; gap: 4px; padding: 8px 6px 16px; }
+.walk-bar i { flex: 1; height: 4px; border-radius: 99px; background: var(--line); transition: background-color .25s var(--ease); }
+.walk-bar .done { background: var(--green); } .walk-bar .now { background: var(--gold); }
+.walk { padding: 20px 18px; }
+.walk h2 { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; }
+.walk p { margin-top: 10px; font-size: 15.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.walk .walk-watch { margin-top: 14px; padding: 11px 13px; border-radius: 12px; font-size: 14.5px; background: var(--amber-bg); color: var(--amber); }
+.walk-back { display: block; width: 100%; min-height: 44px; margin-top: 6px; font-size: 15px; font-weight: 600; color: var(--hint); }
+.stuck { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; width: 100%; min-height: 48px; padding: 13px 16px; text-align: left; }
+.stuck .t { font-weight: 620; font-size: 15px; } .stuck .s { grid-column: 1 / -1; font-size: 14.5px; line-height: 1.5; color: var(--sub); }
+.stuck .chev { transition: transform .2s var(--ease); } .stuck.on .chev { transform: rotate(90deg); }
+
+/* ---------- card networks (0.27) ---------- */
+.net-cards { padding: 0 6px 12px; }
+.net-none { padding: 18px; line-height: 1.5; }
+.net-what { margin-top: 2px; font-size: 15px; font-weight: 560; color: var(--green); }
+.item .s { margin-top: 3px; font-size: 13.5px; line-height: 1.45; color: var(--hint); }
+.item .net-what ~ .head { margin: 10px 0 0; }
+.net-code, .net-open { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 650; color: var(--link); }
+.net-code { padding: 0 10px; border: 1px dashed var(--line); border-radius: 9px; } .net-code .ic { width: 14px; height: 14px; }
+.stuck + .stuck { border-top: 1px solid var(--line); }
