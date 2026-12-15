@@ -253,6 +253,50 @@ a { color: var(--link); text-decoration: none; }
 .ask-chips button { flex: none; height: 36px; padding: 0 14px; border-radius: 99px; background: var(--ink-2); font-size: 14px; font-weight: 550; color: #eef5f1; }
 .ask-chips button:active { background: rgba(255, 255, 255, .18); }
 
+/* ---------- trips: a boarding pass ---------- */
+.ticket { margin-top: 12px; border-radius: 20px; background: var(--card); box-shadow: var(--shadow); overflow: hidden; }
+.tk-top { padding: 18px 18px 14px; }
+.tk-r { display: flex; align-items: center; gap: 12px; }
+.tk-p b { display: block; font-size: 30px; line-height: 1; font-weight: 740; letter-spacing: -.02em; }
+.tk-p b.word { font-size: 22px; line-height: 1.2; }
+.tk-p span { display: block; margin-top: 4px; font-size: 13px; color: var(--hint); }
+.tk-p.end { text-align: right; }
+.tk-p.wide { flex: 1; min-width: 0; }
+.tk-line { flex: 1; display: grid; place-items: center; height: 24px; color: var(--accent); background: radial-gradient(circle, var(--hint) 1px, transparent 1.2px) 0 50% / 7px 3px repeat-x; opacity: .9; }
+.tk-line .ic { width: 22px; height: 22px; padding: 0 6px; box-sizing: content-box; background: var(--card); transform: rotate(45deg); transform-origin: center; }
+.tk-ic { width: 26px; height: 26px; color: var(--accent); }
+.tk-when { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 14px; }
+.tk-when span:last-child { color: var(--hint); }
+.tk-foot { position: relative; display: flex; align-items: center; gap: 10px; padding: 14px 18px 15px; border-top: 2px dashed var(--line); }
+.tk-foot::before, .tk-foot::after { content: ""; position: absolute; top: -9px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.tk-foot::before { left: -9px; } .tk-foot::after { right: -9px; }
+.tk-foot .main { flex: 1; min-width: 0; }
+.tk-foot .t { font-size: 16px; font-weight: 660; } .tk-foot .green-t { color: var(--green); }
+.tk-foot .s { font-size: 13.5px; color: var(--hint); margin-top: 1px; }
+.trip-seg { margin-top: 12px; }
+.pay { margin-top: 12px; }
+.pay .s { font-size: 14px; color: var(--hint); }
+.pay-v { font-size: 40px; line-height: 1.1; font-weight: 720; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.pay-v.word { font-size: 25px; line-height: 1.2; margin: 2px 0; }
+.pay-v small { font-size: 16px; font-weight: 600; letter-spacing: 0; color: var(--hint); white-space: nowrap; }
+.pay-s { margin-top: 3px; font-size: 14.5px; color: var(--hint); } .pay-s b { color: var(--green); font-weight: 650; }
+.go-steps { list-style: none; counter-reset: st; margin: 16px 0; display: grid; gap: 12px; }
+.go-steps li { counter-increment: st; position: relative; padding-left: 36px; line-height: 1.4; }
+.go-steps li::before { content: counter(st); position: absolute; left: 0; top: -1px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--green-bg); color: var(--green); font-size: 12.5px; font-weight: 700; }
+.way { display: block; width: calc(100% - 12px); margin: 0 6px; border-radius: 13px; text-align: left; padding: 11px 10px 13px; }
+.way.on { background: var(--grey-bg); }
+.way-t { display: flex; justify-content: space-between; gap: 12px; font-size: 14.5px; }
+.way-t .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.way.on .way-t { font-weight: 650; }
+.way-bar { display: flex; gap: 2px; height: 8px; margin-top: 7px; }
+.way-bar i { border-radius: 99px; opacity: .55; transform-origin: left; } .way.on .way-bar i { opacity: 1; }
+.view.anim .way-bar i { animation: grow .6s var(--ease) both; }
+.way-bar .m, .key .m { background: var(--accent); } .way-bar .p, .key .p { background: var(--gold); }
+.key { display: inline-flex; align-items: center; gap: 6px; } .key i { width: 8px; height: 8px; border-radius: 3px; } .key i.p { margin-left: 8px; }
+.dots-l { padding: 0 16px 16px 34px; display: grid; gap: 7px; font-size: 14.5px; line-height: 1.45; color: var(--hint); } .dots-l b { color: var(--text); font-weight: 620; }
+.plan { margin-top: 12px; display: grid; gap: 10px; } .plan .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .plan .field { width: 100%; min-width: 0; margin: 0; }
+.plan-w { font-size: 18px; font-weight: 640; margin: 3px 0 14px; }
+
 /* ---------- home ---------- */
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .tiles .card + .card { margin-top: 0; }

@@ -10,7 +10,7 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
@@ -242,6 +242,8 @@ const ICONS = {
   refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.6h-4.6',
   back: 'M15 18.5 8.5 12 15 5.5',
   chev: 'M9.5 6l6 6-6 6',
+  plane: 'M21 4.2c-1-1-2.600-.8-3.600.2L14 7.800 5.400 5.600 3.900 7.100l6.900 3.900-3.300 3.300-2.700-.4-1.200 1.200 3.500 1.900 1.900 3.500 1.200-1.200-.4-2.700 3.300-3.300 3.900 6.900 1.500-1.500L17.200 10l3.400-3.400c1-1 1.300-1.500.4-2.400z',
+  bed: 'M3.500 18.500v-12M3.500 15.500h17v3M20.500 15.500v-2.600a2.400 2.400 0 0 0-2.400-2.400h-7.600v5M7 12.800a1.600 1.600 0 1 0 0-3.200 1.600 1.600 0 0 0 0 3.200z',
   ext: 'M13.5 4.5h6v6M19.5 4.5l-8 8M18 14v4.3c0 .7-.5 1.2-1.2 1.2H5.7c-.7 0-1.2-.5-1.2-1.2V7.2c0-.7.5-1.2 1.2-1.2H10',
   scan: 'M4 8V5.2C4 4.5 4.5 4 5.2 4H8M16 4h2.8c.7 0 1.2.5 1.2 1.2V8M20 16v2.8c0 .7-.5 1.2-1.2 1.2H16M8 20H5.2C4.5 20 4 19.5 4 18.8V16M4 12h16',
 };
@@ -632,6 +634,7 @@ function normalize(s) {
     answers: AO(s.answers),   // 0.23+
     offersAt: s.offersAt || null,
     moves: Array.isArray(s.moves) ? AO(s.moves) : null,
+    trips: Array.isArray(s.trips) ? AO(s.trips).filter(t => daysUntil(t.on) >= 0) : null,   // 0.26+
     inbox: Array.isArray(s.inbox) ? AO(s.inbox) : null,
     month: s.month && typeof s.month === 'object' ? { month: Str(s.month.month), targets: AO(s.month.targets) } : null,
     advisor: s.advisor && typeof s.advisor === 'object' ? s.advisor : null,
@@ -724,7 +727,7 @@ const TABS = [
   { id: 'cards', label: 'Cards', icon: 'card' },
   { id: 'more', label: 'More', icon: 'more' },
 ];
-const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', buy: 'Buy', inbox: 'Alerts', more: 'More', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', month: 'This month', advisor: 'Keep or close', perks: 'Perks' };
+const TITLES = { home: 'Arth', cards: 'Cards', points: 'Points', buy: 'Buy', inbox: 'Alerts', more: 'More', leaks: 'Money leaks', statements: 'Statements', settings: 'Settings', month: 'This month', advisor: 'Keep or close', perks: 'Perks', trip: 'Your trip', plan: 'Plan a trip' };
 
 function go(tab) {
   if (S.tab === tab && !S.sub) { window.scrollTo({ top: 0, behavior: mqReduce.matches ? 'auto' : 'smooth' }); return; }
@@ -845,6 +848,8 @@ function viewNodes() {
   switch (S.sub || S.tab) {
     case 'buy': return viewBuy(s);
     case 'thing': return viewThing(s);
+    case 'trip': return viewTrip(s);
+    case 'plan': return viewPlan(s);
     case 'points': return viewPoints(s);
     case 'cards': return viewCards(s);
     case 'inbox': return viewInbox(s);
@@ -890,7 +895,7 @@ function rosette() {
 }
 
 function viewHome(s) {
-  const out = [askHero(s), homeTiles(s)];
+  const out = [askHero(s), ...tripCards(s), homeTiles(s)];
   const todo = todoList(s);
   out.push(sec('Do next'));
   out.push(h('div', { class: 'card list' }, todo.length
@@ -928,9 +933,102 @@ function askHero(s) {
   };
   return h('section', { class: 'hero', 'aria-label': 'Ask Arth' }, rosette(),
     h('h2', null, 'What are you buying?'),
-    h('p', { class: 'subl' }, 'Arth finds the cheapest way to pay.'),
+    h('p', { class: 'subl' }, 'Cards, points, vouchers and codes, weighed together.'),
     h('button', { type: 'button', class: 'ask', onclick: open }, icon('search'), h('span', null, '5000 swiggy')),
-    pick.length ? h('div', { class: 'ask-chips' }, pick.map(t => h('button', { type: 'button', onclick: () => openThing(t.id) }, Str(t.name)))) : null);
+    pick.length || s.trips ? h('div', { class: 'ask-chips' }, s.trips ? h('button', { type: 'button', onclick: () => openSub('plan') }, 'A trip') : null, pick.map(t => h('button', { type: 'button', onclick: () => openThing(t.id) }, Str(t.name)))) : null);
+}
+
+/* ---------------------------------------------------------------- Trips */
+
+const tripDay = t => fmtDate(t.on, { weekday: true });
+/** A trip as a boarding pass: where, when, and the one thing to know. */
+function ticket(t, foot) {
+  const place = (p, end) => h('div', { class: 'tk-p' + (end ? ' end' : '') }, h('b', null, Str(p.code)), h('span', null, Str(p.city)));
+  const top = t.from && t.to
+    ? h('div', { class: 'tk-r' }, place(t.from), h('i', { class: 'tk-line', 'aria-hidden': 'true' }, icon('plane')), place(t.to, true))
+    : h('div', { class: 'tk-r' }, h('div', { class: 'tk-p wide' }, h('b', { class: 'word' }, Str(t.name))), icon(t.kind === 'hotel' ? 'bed' : 'plane', 'tk-ic'));
+  return h('div', { class: 'ticket' }, h('div', { class: 'tk-top' }, top,
+    h('div', { class: 'tk-when num' }, h('span', null, tripDay(t) + (t.at ? ', ' + Str(t.at) : '')), h('span', null, whenText(daysUntil(t.on)).replace(/^due /, '')))), foot);
+}
+const best = t => A(t.ways)[0] || null;
+function tripCards(s) {
+  const list = A(s.trips).slice(0, 2);
+  return list.map(t => {
+    const w = best(t);
+    const foot = h('div', { class: 'tk-foot' },
+      t.booked ? h('div', { class: 'main' }, h('div', { class: 't green-t' }, 'Booked'), h('div', { class: 's' }, t.at ? 'Arth will remind you to check in' : 'Send /booked 14:35 in the chat for reminders'))
+        : w ? h('div', { class: 'main' }, h('div', { class: 't num' }, N(w.payPaise) == null ? Str(w.name) : 'Pay ' + money(w.payPaise) + (w.points ? ' + ' + NUM.format(w.points) + ' points' : '')), h('div', { class: 's' }, N(w.payPaise) == null ? pct(w.savePct) + ' cheaper' : Str(w.name))) : null,
+      t.booked ? null : icon('chev', 'chev'));
+    const el = ticket(t, foot);
+    return t.booked ? el : tappable(el, () => { S.trip = t.id; S.way = null; openSub('trip'); }, 'Open ' + Str(t.name));
+  });
+}
+function viewTrip(s) {
+  const t = A(s.trips).find(x => x.id === S.trip) || A(s.trips).find(x => !x.booked);
+  if (!t || !best(t)) return [emptyCard('🧳', 'No trip to show', 'Plan one, and Arth keeps watching it.')];
+  const ways = AO(t.ways);
+  const w = ways.find(x => x.id === S.way) || ways[0];
+  const set = id => () => { haptic('tab'); S.way = id; const y = window.scrollY; render(); window.scrollTo(0, y); };
+  const least = [...ways].filter(x => N(x.payPaise) != null).sort((a, b) => a.payPaise - b.payPaise)[0];
+  const lens = [['Best overall', ways[0]]];
+  if (least && least.payPaise < ways[0].payPaise - 10000) lens.push(['Least today', least]);
+  const keep = ways.find(x => x.id === t.keepId);
+  if (keep && keep.id !== ways[0].id) lens.push(['Keep points', keep]);
+  const priv = N(w.payPaise) == null;
+  const max = Math.max(...ways.map(x => priv ? 100 : x.payPaise + (N(x.worthPaise) ?? 0)), 1);
+  const direct = ways.find(x => x.id === 'card');
+  const saved = !priv && direct ? direct.payPaise - w.costPaise : null;
+  const meter = x => {
+    const a = h('i', { class: 'm' }), b = x.worthPaise ? h('i', { class: 'p' }) : null;
+    a.style.width = (priv ? Math.max(4, 100 - x.savePct) : x.payPaise / max * 100) + '%';
+    if (b) b.style.width = (x.worthPaise / max * 100) + '%';
+    return h('span', { class: 'way-bar', 'aria-hidden': 'true' }, a, b);
+  };
+  return [
+    ticket(t, null),
+    lens.length > 1 ? h('div', { class: 'seg trip-seg' }, lens.map(([label, x]) => h('button', { type: 'button', class: x.id === w.id ? 'on' : '', 'aria-pressed': String(x.id === w.id), onclick: set(x.id) }, label))) : null,
+    h('div', { class: 'card pay' },
+      h('div', { class: 's' }, priv ? (w.id === ways[0].id ? 'Best way' : 'This way') : 'You pay'),
+      h('div', { class: 'pay-v num' + (priv ? ' word' : '') }, priv ? Str(w.name) : money(w.payPaise), w.points ? h('small', null, ' + ' + NUM.format(w.points) + ' points') : null),
+      h('div', { class: 'pay-s' }, saved != null ? (saved > 0 ? h('b', null, 'You save ' + money(saved)) : 'Saves nothing') : h('b', null, pct(w.savePct) + ' cheaper'), w.points ? ', counting the points' : null),
+      h('ol', { class: 'go-steps' }, A(w.steps).map(x => h('li', null, Str(x)))),
+      safeUrl(w.url) ? h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(w.url) }, 'Open ' + hostOf(w.url), icon('ext')) : null),
+    sec('Every way', null, h('span', { class: 'key' }, h('i', { class: 'm' }), 'Money', ways.some(x => x.points) ? [h('i', { class: 'p' }), 'Points'] : null)),
+    h('div', { class: 'card list' }, ways.map(x => h('button', { type: 'button', class: 'way' + (x.id === w.id ? ' on' : ''), 'aria-pressed': String(x.id === w.id), onclick: set(x.id) },
+      h('span', { class: 'way-t' }, h('span', { class: 'n' }, Str(x.name)), h('span', { class: 'num' }, priv ? pct(x.savePct) + ' off' : money(x.costPaise))), meter(x)))),
+    priv ? null : h('p', { class: 'note' }, 'What each costs you: what you pay, less what comes back, plus what any points are worth.'),
+    A(w.checks).length ? foldCard('Before you pay', null, h('ul', { class: 'dots-l' }, w.checks.map(x => h('li', null, Str(x))))) : null,
+    AO(t.maybe).length ? foldCard('Could save more', t.maybe.length, h('ul', { class: 'dots-l' }, t.maybe.map(m => h('li', null, h('b', null, Str(m.what) + (N(m.offPaise) == null ? '' : ', ' + money(m.offPaise) + ' off')), '. ' + Str(m.check))))) : null,
+    askBot('/booked', 'I booked it: tell the chat'),
+  ].filter(Boolean);
+}
+/** Planning happens on the PC. The phone writes the sentence for it. */
+function viewPlan() {
+  const f = S.planForm || (S.planForm = { kind: 'flight', from: '', to: '', on: '', price: '' });
+  const out = h('div');
+  const field = (key, label, extra) => {
+    const el = h('input', { class: 'field', autocomplete: 'off', 'aria-label': label, placeholder: label, ...extra });
+    el.value = f[key];
+    el.addEventListener('input', () => { f[key] = el.value; tell(); });
+    return el;
+  };
+  const tell = () => {
+    const price = Math.round(parseAmount(f.price) / 100);
+    const d = parseYmd(f.on);
+    const day = d ? d.getDate() + ' ' + MONTHS[d.getMonth()].toLowerCase() : '';
+    const route = f.kind === 'flight' && f.from.trim() && f.to.trim() ? f.from.trim().toLowerCase() + ' to ' + f.to.trim().toLowerCase() : '';
+    const words = [f.kind, route, day, price || ''].filter(Boolean).join(' ');
+    out.replaceChildren(price ? h('div', { class: 'card' }, h('div', { class: 's muted' }, 'Arth will read'), h('p', { class: 'plan-w' }, words), askBot(words, 'Send it to the chat')) : h('p', { class: 'note' }, 'Add the price you see on any booking site. With a day, Arth keeps watching it.'));
+  };
+  const kind = (id, label) => h('button', { type: 'button', class: f.kind === id ? 'on' : '', 'aria-pressed': String(f.kind === id), onclick: () => { haptic('tab'); f.kind = id; render(); } }, label);
+  tell();
+  return [
+    h('div', { class: 'seg' }, kind('flight', 'Flight'), kind('hotel', 'Hotel')),
+    h('div', { class: 'card plan' },
+      f.kind === 'flight' ? h('div', { class: 'two' }, field('from', 'From', { type: 'text', maxlength: '20' }), field('to', 'To', { type: 'text', maxlength: '20' })) : null,
+      h('div', { class: 'two' }, field('on', 'Day', { type: 'date', min: isoToday() }), field('price', 'Price, ₹', { type: 'text', inputmode: 'numeric', maxlength: '9' }))),
+    out,
+  ];
 }
 
 function homeTiles(s) {
