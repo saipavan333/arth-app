@@ -295,6 +295,7 @@ a { color: var(--link); text-decoration: none; }
 .key { display: inline-flex; align-items: center; gap: 6px; } .key i { width: 8px; height: 8px; border-radius: 3px; } .key i.p { margin-left: 8px; }
 .dots-l { padding: 0 16px 16px 34px; display: grid; gap: 7px; font-size: 14.5px; line-height: 1.45; color: var(--hint); } .dots-l b { color: var(--text); font-weight: 620; }
 .plan { margin-top: 12px; display: grid; gap: 10px; } .plan .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .plan .field { width: 100%; min-width: 0; margin: 0; }
+.plan-out { margin-top: 12px; }
 .plan-w { font-size: 18px; font-weight: 640; margin: 3px 0 14px; }
 
 /* ---------- home ---------- */

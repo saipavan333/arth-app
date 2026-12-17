@@ -10,7 +10,7 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
@@ -1054,7 +1054,7 @@ function viewWalk(s) {
 /** Planning happens on the PC. The phone writes the sentence for it. */
 function viewPlan() {
   const f = S.planForm || (S.planForm = { kind: 'flight', from: '', to: '', on: '', price: '' });
-  const out = h('div');
+  const out = h('div', { class: 'plan-out' });
   const field = (key, label, extra) => {
     const el = h('input', { class: 'field', autocomplete: 'off', 'aria-label': label, placeholder: label, ...extra });
     el.value = f[key];
@@ -1067,7 +1067,7 @@ function viewPlan() {
     const day = d ? d.getDate() + ' ' + MONTHS[d.getMonth()].toLowerCase() : '';
     const route = f.kind === 'flight' && f.from.trim() && f.to.trim() ? f.from.trim().toLowerCase() + ' to ' + f.to.trim().toLowerCase() : '';
     const words = [f.kind, route, day, price || ''].filter(Boolean).join(' ');
-    out.replaceChildren(price ? h('div', { class: 'card' }, h('div', { class: 's muted' }, 'Arth will read'), h('p', { class: 'plan-w' }, words), askBot(words, 'Send it to the chat')) : h('p', { class: 'note' }, 'Add the price you see on any booking site. With a day, Arth keeps watching it.'));
+    out.replaceChildren(price || route ? h('div', { class: 'card' }, h('div', { class: 's muted' }, 'Arth will read'), h('p', { class: 'plan-w' }, words), askBot(words, 'Send it to the chat')) : h('p', { class: 'note' }, f.kind === 'flight' ? 'Fill in From and To. Arth finds the fare itself, and the cheapest way to pay it.' : 'Add the price you see on any booking site. With a day, Arth keeps watching it.'));
   };
   const kind = (id, label) => h('button', { type: 'button', class: f.kind === id ? 'on' : '', 'aria-pressed': String(f.kind === id), onclick: () => { haptic('tab'); f.kind = id; render(); } }, label);
   tell();
@@ -1075,7 +1075,7 @@ function viewPlan() {
     h('div', { class: 'seg' }, kind('flight', 'Flight'), kind('hotel', 'Hotel')),
     h('div', { class: 'card plan' },
       f.kind === 'flight' ? h('div', { class: 'two' }, field('from', 'From', { type: 'text', maxlength: '20' }), field('to', 'To', { type: 'text', maxlength: '20' })) : null,
-      h('div', { class: 'two' }, field('on', 'Day', { type: 'date', min: isoToday() }), field('price', 'Price, ₹', { type: 'text', inputmode: 'numeric', maxlength: '9' }))),
+      h('div', { class: 'two' }, field('on', 'Day', { type: 'date', min: isoToday() }), field('price', f.kind === 'flight' ? 'Price, if known' : 'Price, ₹', { type: 'text', inputmode: 'numeric', maxlength: '9' }))),
     out,
   ];
 }
