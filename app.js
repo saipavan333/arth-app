@@ -10,7 +10,7 @@
  * Every string from the snapshot is untrusted: DOM is built with createElement/textContent only.
  */
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const KEY_NAME = 'arth_key_v1';
 const LS_KEY = 'arth.key.v1';
 const ENV_PREFIX = 'arth.env.v1:';
@@ -1242,7 +1242,7 @@ function perksSoon(pk) {
   const out = [];
   for (const c of A(pk.cards)) {
     if (c.family) continue;
-    for (const p of A(c.perks)) if (p.status === 'available' && (N(p.left) ?? 1) > 0 && N(p.days) != null && p.days <= 21) out.push({ ...p, card: c.name });
+    for (const p of A(c.perks)) if (p.status === 'available' && p.kind !== 'cover' && (N(p.left) ?? 1) > 0 && N(p.days) != null && p.days <= 21) out.push({ ...p, card: c.name });
   }
   return out.sort((a, b) => a.days - b.days);
 }
@@ -1253,7 +1253,7 @@ function perksSummary(pk) {
 }
 function perkItem(p, withCard) {
   const st = PERK_STATUS[p.status] || [Str(p.status), 'grey'];
-  const soon = p.status === 'available' && N(p.days) != null && p.days <= 21;
+  const soon = p.status === 'available' && p.kind !== 'cover' && N(p.days) != null && p.days <= 21;
   return h('div', { class: 'item' },
     h('div', { class: 'head' }, chip(soon ? '⏳ ' + (p.days === 0 ? 'last day' : plural(p.days, 'day') + ' left') : st[0], soon ? 'amber' : st[1]),
       N(p.left) != null && p.status === 'available' ? chip(p.left + ' left', 'grey') : null),
@@ -1294,7 +1294,7 @@ function viewNets(s) {
     seg.style.gridTemplateColumns = 'repeat(' + nets.length + ', 1fr)';
     out.push(seg);
   }
-  out.push(h('p', { class: 'note net-cards' }, 'On your ' + A(net.cards).map(Str).join(', ') + '.'));
+  out.push(h('p', { class: 'note net-cards' }, net.note ? Str(net.note) : 'On your ' + A(net.cards).map(Str).join(', ') + '.'));
   if (!offers.length) out.push(h('div', { class: 'card net-none' }, h('p', null, 'Mastercard’s list differs by bank, and only its own site shows it.'), h('button', { class: 'btn wide', type: 'button', onclick: () => openExternal(net.page) }, 'Open Mastercard’s offers', icon('ext'))));
   for (const k of Object.keys(NET_KIND)) {
     const list = offers.filter(o => o.kind === k);
@@ -1857,7 +1857,7 @@ function viewCards(s) {
 
   const rows = [
     ...(s.perks ? [['perks', '🎁', 'Perks', perksSummary(s.perks), null]] : []),
-    ...(s.networks.length ? [['nets', '🌐', 'Visa, RuPay, Mastercard', plural(s.networks.reduce((a, n) => a + AO(n.offers).filter(o => daysUntil(o.until) >= 0).length, 0), 'offer') + ' on your cards', null]] : []),
+    ...(s.networks.length ? [['nets', '🌐', 'Visa, RuPay, Air India', plural(s.networks.reduce((a, n) => a + AO(n.offers).filter(o => daysUntil(o.until) >= 0).length, 0), 'offer'), null]] : []),
     ...(s.advisor ? [['advisor', '⚖️', 'Keep or close', advisorSummary(s.advisor), null]] : []),
     ['statements', '📄', 'Statements', s.statements.length ? plural(s.statements.length, 'statement') + ' read' : 'None read yet', null],
   ];
